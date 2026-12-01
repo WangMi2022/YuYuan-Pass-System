@@ -1,6 +1,6 @@
 # SaaS 风格前端主题
 
-现代 SaaS 精准工作室风格（Luminous Precision SaaS Studio）：浅色为主、清晰留白、1px 细边框、克制层次、毛玻璃顶栏与精致微交互；暗色模式为深曜石灰阶与高对比度文本。核心工作台、登录视觉区、领导大屏、资产全景与服务器监控内置可复用 Three.js 动态特效，颜色跟随主题色与亮暗模式实时平滑联动。
+现代 SaaS 精准工作室风格（Luminous Precision SaaS Studio）：浅色为主、清晰留白、1px 细边框、克制层次、毛玻璃顶栏与精致微交互；暗色模式为深曜石灰阶与高对比度文本。核心工作台、领导大屏、资产全景、服务器监控、个人中心与错误页内置可复用 Three.js 动态特效，颜色跟随主题色与亮暗模式实时平滑联动；登录页保持纯净可配置背景图样式。
 
 ## 产品与视觉原则
 
@@ -37,7 +37,6 @@ web/src/components/page/AppFilterBar.vue     统一列表筛选栏容器
 web/src/components/three/useThreeScene.js    Three.js 场景生命周期封装（含视口暂停与显存释放）
 web/src/components/three/HeroCanvas.vue      工作台与大屏 GPU Shader 波浪粒子 + 陀螺拓扑网络
 web/src/components/three/AmbientCanvas.vue   通用多预设背景动效（aurora/topology/mesh/constellation）
-web/src/components/three/LoginScene.vue      登录页 3D 棱晶线框与星环视差场景
 web/src/view/dashboard/wallboard/AssetOrbit.vue 3D 资产状态环形轨道与动态星标
 web/src/components/charts/theme.js           ECharts 从 CSS 变量实时取色
 ```
