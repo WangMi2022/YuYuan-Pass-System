@@ -112,12 +112,12 @@
             </article>
 
             <article class="dashboard-panel orbit-panel">
-              <PanelHeading title="资产运营态势" description="基于当前台账实时汇总">
+              <AmbientCanvas preset="topology" intensity="subtle" />
+              <PanelHeading title="资产运营态势" description="基于当前台账实时汇总" class="orbit-heading">
                 <span class="live-badge"><i /> 实时数据</span>
               </PanelHeading>
               <div class="orbit-canvas" aria-label="资产核心指标">
-                <div class="orbit-layer orbit-large"><i /><i /><i /></div>
-                <div class="orbit-layer orbit-small"><i /><i /></div>
+                <AssetOrbit :segments="orbitSegments" :palette="orbitPalette" />
                 <div class="orbit-core">
                   <span>在册资产</span>
                   <strong>{{ formatNumber(dashboard.totalQuantity) }}</strong>
@@ -306,7 +306,9 @@ import { Box, DataAnalysis, DataBoard, FullScreen, Grid, Refresh } from '@elemen
 import Chart from '@/components/charts/index.vue'
 import AppEmptyState from '@/components/page/AppEmptyState.vue'
 import AppPageHeader from '@/components/page/AppPageHeader.vue'
-import { chartPalette } from '@/components/charts/theme'
+import AmbientCanvas from '@/components/three/AmbientCanvas.vue'
+import AssetOrbit from '@/view/dashboard/wallboard/AssetOrbit.vue'
+import { chartPalette, chartTheme } from '@/components/charts/theme'
 import { formatCompactCurrency, formatNumber, formatPercent } from '@/utils/format'
 import { getAssetDashboard } from '@/plugin/asset/api/asset'
 import { useAppStore } from '@/pinia'
@@ -420,14 +422,41 @@ const chartColors = computed(() => {
   void appStore.isDark
   void appStore.config.primaryColor
   const palette = chartPalette()
+  const theme = chartTheme()
   return {
-    primary: palette[0] || '#6d5dfb',
+    primary: theme.primary || palette[0] || '#6d5dfb',
     palette,
-    text: '#19172c',
-    muted: '#706b82',
-    grid: '#e2e0ec',
-    surface: '#ffffff'
+    text: theme.text,
+    muted: theme.muted,
+    grid: theme.grid,
+    surface: theme.surface,
+    success: theme.success,
+    warning: theme.warning,
+    danger: theme.danger,
+    info: theme.info
   }
+})
+
+const orbitPalette = computed(() => chartColors.value)
+
+const statusToneMap = {
+  pending_inbound: 'info',
+  in_use: 'success',
+  idle: 'primary',
+  maintenance: 'warning',
+  retired: 'danger'
+}
+
+const orbitSegments = computed(() => {
+  const total = Number(dashboard.value.totalQuantity || 0)
+  if (!total) return []
+  return statusRows.value
+    .filter((item) => Number(item.quantity || 0) > 0)
+    .map((item) => ({
+      key: item.status,
+      tone: statusToneMap[item.status] || 'primary',
+      ratio: (Number(item.quantity || 0) / total) * 100
+    }))
 })
 
 const activeCategories = computed(() => {
@@ -582,15 +611,15 @@ onMounted(loadDashboard)
 
 <style scoped lang="scss">
 .asset-dashboard {
-  --canvas: #f6f5fa;
-  --surface: #ffffff;
-  --surface-soft: #f3f2f7;
-  --text: #19172c;
-  --muted: #706b82;
-  --border: #e2e0ec;
-  --border-strong: #d5d1e2;
-  --primary: var(--na-primary, #6d5dfb);
-  --primary-soft: color-mix(in srgb, var(--primary) 10%, #fff);
+  --canvas: var(--na-background);
+  --surface: var(--na-card);
+  --surface-soft: var(--na-surface-subtle);
+  --text: var(--na-foreground);
+  --muted: var(--na-muted-foreground);
+  --border: var(--na-border);
+  --border-strong: var(--na-border-strong);
+  --primary: var(--na-primary);
+  --primary-soft: var(--na-primary-soft);
   position: relative;
   min-height: 100%;
   overflow: auto;
@@ -662,9 +691,9 @@ onMounted(loadDashboard)
 }
 
 .view-mode-switch button.active {
-  background: #fff;
+  background: var(--surface);
   color: var(--primary);
-  box-shadow: 0 2px 4px rgb(53 45 111 / 8%);
+  box-shadow: var(--na-shadow-xs);
 }
 
 .view-mode-switch button:focus-visible {
@@ -867,7 +896,9 @@ onMounted(loadDashboard)
 
 .orbit-panel {
   position: relative;
-  background: radial-gradient(circle at 50% 56%, #eeebff 0, #f9f8fd 42%, #fff 72%);
+  background:
+    radial-gradient(circle at 50% 56%, color-mix(in srgb, var(--primary) 14%, transparent) 0%, transparent 56%),
+    var(--surface);
 }
 
 .orbit-heading {
@@ -878,70 +909,38 @@ onMounted(loadDashboard)
 .orbit-canvas {
   position: absolute;
   inset: 58px 0 0;
+  z-index: 1;
   overflow: hidden;
 }
 
-.orbit-layer,
 .orbit-core {
   position: absolute;
-  top: 51%;
+  top: 50%;
   left: 50%;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-}
-
-.orbit-layer {
-  border: 1px solid color-mix(in srgb, var(--primary) 27%, var(--border));
-}
-
-.orbit-layer::before,
-.orbit-layer::after {
-  position: absolute;
-  border: 1px dashed color-mix(in srgb, var(--primary) 15%, var(--border));
-  border-radius: 50%;
-  content: '';
-}
-
-.orbit-layer::before { inset: 13%; }
-.orbit-layer::after { inset: 29%; }
-.orbit-large { width: 390px; height: 390px; animation: orbit-spin 26s linear infinite; }
-.orbit-small { width: 280px; height: 280px; animation: orbit-spin-reverse 19s linear infinite; }
-
-.orbit-layer > i {
-  position: absolute;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--primary);
-  box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 10%, transparent);
-}
-
-.orbit-layer > i:nth-child(1) { top: -4px; left: 50%; }
-.orbit-layer > i:nth-child(2) { right: 9%; bottom: 18%; }
-.orbit-layer > i:nth-child(3) { bottom: 8%; left: 15%; }
-
-.orbit-core {
   z-index: 2;
   display: grid;
-  width: 168px;
-  height: 168px;
+  width: 156px;
+  height: 156px;
   place-content: center;
-  border: 1px solid color-mix(in srgb, var(--primary) 25%, var(--border));
-  background: #fff;
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(12px);
   text-align: center;
-  box-shadow: 0 4px 8px rgb(53 45 111 / 8%), inset 0 0 0 11px #f7f5ff;
+  transform: translate(-50%, -50%);
+  box-shadow: var(--na-shadow-md), inset 0 0 0 8px color-mix(in srgb, var(--primary) 8%, transparent);
 }
 
 .orbit-core span,
 .orbit-core small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 10.5px;
 }
 
 .orbit-core strong {
   margin: 3px 0;
   color: var(--text);
-  font-size: 48px;
+  font-size: 42px;
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
@@ -953,11 +952,18 @@ onMounted(loadDashboard)
   min-width: 112px;
   flex-direction: column;
   gap: 3px;
-  padding: 10px 12px;
+  padding: 10px 13px;
   border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border));
-  border-radius: 9px;
-  background: #fff;
-  box-shadow: 0 3px 7px rgb(53 45 111 / 7%);
+  border-radius: var(--na-radius-sm);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--na-shadow-sm);
+  transition: transform 180ms var(--na-ease-out), border-color 180ms ease;
+
+  &:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  }
 }
 
 .orbit-stat strong {
@@ -1048,7 +1054,7 @@ onMounted(loadDashboard)
   height: 5px;
   overflow: hidden;
   border-radius: 999px;
-  background: #eceaf1;
+  background: var(--na-muted);
 }
 .location-row i em,
 .value-segments i em,
@@ -1073,7 +1079,7 @@ onMounted(loadDashboard)
 .mini-ring {
   display: grid;
   border-radius: 50%;
-  background: conic-gradient(var(--primary) var(--retention), #ebe9f1 0);
+  background: conic-gradient(var(--primary) var(--retention), var(--na-muted) 0);
 }
 
 .retention-ring {
@@ -1146,7 +1152,7 @@ onMounted(loadDashboard)
 .matrix-total {
   grid-column: 1;
   grid-row: 1;
-  background: #e7f4ff;
+  background: color-mix(in srgb, var(--na-info) 12%, var(--surface));
 }
 
 .matrix-total > span,
@@ -1194,7 +1200,7 @@ onMounted(loadDashboard)
   align-items: stretch;
   justify-content: space-between;
   gap: 28px;
-  background: #f0edff;
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
 }
 
 .matrix-value > div:first-child {
@@ -1256,7 +1262,7 @@ onMounted(loadDashboard)
   padding: 12px;
   border: 1px solid color-mix(in srgb, var(--category-color) 25%, var(--border));
   border-radius: 9px;
-  background: color-mix(in srgb, var(--category-color) 10%, #fff);
+  background: color-mix(in srgb, var(--category-color) 10%, var(--surface));
 }
 
 .category-tile.featured {
@@ -1314,7 +1320,7 @@ onMounted(loadDashboard)
 .matrix-retention {
   grid-column: 3;
   grid-row: 3;
-  background: #fff4d6;
+  background: color-mix(in srgb, var(--na-warning) 13%, var(--surface));
 }
 
 .matrix-retention > strong { font-size: 38px; }
@@ -1326,7 +1332,7 @@ onMounted(loadDashboard)
   height: 70px;
   place-items: center;
 }
-.mini-ring::before { width: 50px; height: 50px; background: #fff4d6; }
+.mini-ring::before { width: 50px; height: 50px; background: color-mix(in srgb, var(--na-warning) 13%, var(--surface)); }
 
 .matrix-depreciation {
   grid-column: 4;
@@ -1335,9 +1341,9 @@ onMounted(loadDashboard)
 }
 
 .matrix-depreciation > span,
-.matrix-depreciation > small { color: rgb(255 255 255 / 76%); }
-.matrix-depreciation > strong { color: #fff; font-size: 32px; }
-.matrix-depreciation > .el-icon { color: #fff; }
+.matrix-depreciation > small { color: color-mix(in srgb, var(--na-on-primary) 78%, transparent); }
+.matrix-depreciation > strong { color: var(--na-on-primary); font-size: 32px; }
+.matrix-depreciation > .el-icon { color: var(--na-on-primary); }
 
 .dashboard-mode-enter-active,
 .dashboard-mode-leave-active {

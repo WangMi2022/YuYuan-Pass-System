@@ -1,5 +1,6 @@
 /*
- * Base document styles: typography, scrollbars, selection, focus.
+ * Base document styles: typography, browser chrome (scrollbars, selection, caret),
+ * tabular numerals, focus rings, and reduced-motion safeguards.
  * No Element Plus overrides here — see components.scss.
  */
 
@@ -19,8 +20,30 @@ html {
 
 body {
   min-width: 320px;
+  caret-color: var(--na-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+a {
+  text-underline-offset: 3px;
+}
+
+code,
+pre,
+kbd,
+.font-mono {
+  font-family: var(--na-font-mono);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 * {
@@ -35,14 +58,24 @@ body {
 }
 
 ::-webkit-scrollbar-track { background: transparent; }
+
 ::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
-  background: var(--na-border-strong);
+  background: color-mix(in srgb, var(--na-border-strong) 84%, transparent);
+  background-clip: padding-box;
+  transition: background-color 150ms ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--na-muted-foreground) 65%, transparent);
   background-clip: padding-box;
 }
 
-::selection { background: color-mix(in srgb, var(--na-primary) 24%, transparent); }
+::selection {
+  background: color-mix(in srgb, var(--na-primary) 22%, transparent);
+  color: var(--na-foreground);
+}
 
 button:not(:disabled),
 [role='button']:not(:disabled),
@@ -53,7 +86,10 @@ button:not(:disabled),
   outline-offset: 2px;
 }
 
-#nprogress .bar { background: var(--na-primary) !important; }
+#nprogress .bar {
+  background: var(--na-primary) !important;
+  height: 2px !important;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *,

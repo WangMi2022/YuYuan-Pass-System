@@ -34,7 +34,7 @@
           <div class="workbench-time-row">
             <span class="cockpit-live-tag">
               <i class="live-pulse-dot" />
-              <span>COCKPIT TELEMETRY</span>
+              <span>实时运行</span>
             </span>
             <p class="current-date">{{ currentDateText }} · {{ currentTimeText }}</p>
           </div>
@@ -993,50 +993,29 @@ onBeforeUnmount(() => {
   overflow: hidden;
   display: flex;
   min-width: 0;
-  min-height: 138px;
+  min-height: 142px;
   align-items: stretch;
   justify-content: space-between;
   gap: 28px;
   margin-bottom: var(--na-space-lg);
-  padding: 20px 24px;
-  border: 1px solid rgba(109, 93, 251, 0.22);
-  border-radius: calc(var(--na-radius) + 2px);
-  background: linear-gradient(135deg, rgba(109, 93, 251, 0.08) 0%, rgba(246, 248, 255, 0.94) 42%, rgba(250, 245, 255, 0.88) 100%), var(--na-card);
-  box-shadow: 0 10px 28px -8px rgba(109, 93, 251, 0.14), 0 2px 6px 0 rgba(0, 0, 0, 0.03);
-  animation: panelFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
-
-  &::before,
-  &::after {
-    content: '';
-    position: absolute;
-    width: 12px;
-    height: 12px;
-    pointer-events: none;
-    z-index: 2;
-  }
-  &::before {
-    top: 7px;
-    left: 7px;
-    border-top: 2px solid var(--na-primary);
-    border-left: 2px solid var(--na-primary);
-    border-top-left-radius: 4px;
-  }
-  &::after {
-    top: 7px;
-    right: 7px;
-    border-top: 2px solid var(--na-primary);
-    border-right: 2px solid var(--na-primary);
-    border-top-right-radius: 4px;
-  }
+  padding: 22px 26px;
+  border: 1px solid color-mix(in srgb, var(--na-primary) 22%, var(--na-border));
+  border-radius: var(--na-radius-lg);
+  background:
+    radial-gradient(circle at 14% 20%, color-mix(in srgb, var(--na-primary) 11%, transparent), transparent 48%),
+    radial-gradient(circle at 86% 80%, color-mix(in srgb, var(--na-chart-2) 8%, transparent), transparent 44%),
+    var(--na-card);
+  box-shadow: var(--na-shadow-sm);
+  animation: panelFadeIn 0.35s var(--na-ease-out) both;
 }
 
 :root.dark .workbench-band {
-  border-color: rgba(129, 140, 248, 0.3);
-  background: radial-gradient(circle at 18% 28%, rgba(109, 93, 251, 0.25), transparent 48%),
-              radial-gradient(circle at 82% 72%, rgba(59, 130, 246, 0.18), transparent 42%),
-              linear-gradient(135deg, rgba(15, 23, 42, 0.96), rgba(30, 27, 75, 0.9)),
-              var(--na-card);
-  box-shadow: 0 12px 36px -8px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  border-color: color-mix(in srgb, var(--na-primary) 28%, var(--na-border));
+  background:
+    radial-gradient(circle at 18% 28%, color-mix(in srgb, var(--na-primary) 24%, transparent), transparent 50%),
+    radial-gradient(circle at 82% 72%, color-mix(in srgb, var(--na-chart-2) 16%, transparent), transparent 45%),
+    var(--na-card);
+  box-shadow: var(--na-shadow-md), inset 0 1px 0 rgb(255 255 255 / 6%);
 }
 
 .workbench-hero-canvas {
@@ -1066,13 +1045,12 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 8px;
-  border-radius: 12px;
+  padding: 2px 9px;
+  border-radius: var(--na-radius-pill);
   background: var(--na-primary-soft);
-  border: 1px solid rgba(109, 93, 251, 0.25);
-  font-size: 0.65rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  border: 1px solid color-mix(in srgb, var(--na-primary) 24%, transparent);
+  font-size: 0.7rem;
+  font-weight: 650;
   color: var(--na-primary);
 }
 .live-pulse-dot {
@@ -1285,32 +1263,32 @@ button.metric-item { width: 100%; color: inherit; font: inherit; text-align: lef
 
 .metric-item--primary {
   --metric-accent-color: var(--na-primary);
-  --metric-border: var(--na-primary);
-  --metric-glow: rgba(99, 102, 241, 0.22);
+  --metric-border: color-mix(in srgb, var(--na-primary) 42%, var(--na-border));
+  --metric-glow: color-mix(in srgb, var(--na-primary) 20%, transparent);
   --metric-soft-bg: var(--na-primary-soft);
 }
 .metric-item--success {
   --metric-accent-color: var(--na-success);
-  --metric-border: var(--na-success);
-  --metric-glow: rgba(16, 185, 129, 0.22);
+  --metric-border: color-mix(in srgb, var(--na-success) 42%, var(--na-border));
+  --metric-glow: color-mix(in srgb, var(--na-success) 20%, transparent);
   --metric-soft-bg: var(--na-success-soft);
 }
 .metric-item--info {
-  --metric-accent-color: #06B6D4;
-  --metric-border: #06B6D4;
-  --metric-glow: rgba(6, 182, 212, 0.22);
-  --metric-soft-bg: rgba(6, 182, 212, 0.12);
+  --metric-accent-color: var(--na-info);
+  --metric-border: color-mix(in srgb, var(--na-info) 42%, var(--na-border));
+  --metric-glow: color-mix(in srgb, var(--na-info) 20%, transparent);
+  --metric-soft-bg: var(--na-info-soft);
 }
 .metric-item--warning {
   --metric-accent-color: var(--na-warning);
-  --metric-border: var(--na-warning);
-  --metric-glow: rgba(245, 158, 11, 0.25);
+  --metric-border: color-mix(in srgb, var(--na-warning) 44%, var(--na-border));
+  --metric-glow: color-mix(in srgb, var(--na-warning) 22%, transparent);
   --metric-soft-bg: var(--na-warning-soft);
 }
 .metric-item--danger {
   --metric-accent-color: var(--na-danger);
-  --metric-border: var(--na-danger);
-  --metric-glow: rgba(239, 68, 68, 0.25);
+  --metric-border: color-mix(in srgb, var(--na-danger) 44%, var(--na-border));
+  --metric-glow: color-mix(in srgb, var(--na-danger) 22%, transparent);
   --metric-soft-bg: var(--na-danger-soft);
 }
 

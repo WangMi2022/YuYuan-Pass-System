@@ -5,26 +5,29 @@
  */
 
 html.bento {
-  --na-background: #f0f3f8;
+  --na-background: #f0f4f9;
   --na-card: #ffffff;
-  --na-card-foreground: #172033;
+  --na-card-foreground: #0f172a;
+  --na-surface-subtle: #f6f8fc;
   --na-popover: #ffffff;
-  --na-muted: #e9eef5;
-  --na-muted-foreground: #62708a;
-  --na-border: #dce4ef;
-  --na-border-strong: #c7d2e1;
-  --na-input: #d5dfeb;
+  --na-muted: #e8eef6;
+  --na-muted-foreground: #596780;
+  --na-glass-bg: rgb(255 255 255 / 84%);
+  --na-glass-border: rgb(216 226 239 / 80%);
+  --na-border: #dbe3ef;
+  --na-border-strong: #c4d0e1;
+  --na-input: #cfdbe9;
   --na-sidebar: #ffffff;
-  --na-sidebar-border: #dce4ef;
+  --na-sidebar-border: #dbe3ef;
   --na-table-header: #f5f8fc;
-  --na-table-hover: #f1f5fa;
+  --na-table-hover: #f0f5fb;
   --na-radius: 14px;
   --na-radius-sm: 9px;
-  --na-radius-lg: 14px;
-  --na-shadow-sm: 0 1px 2px rgb(22 35 57 / 6%);
-  --na-shadow-md: 0 8px 14px rgb(22 35 57 / 12%);
-  --na-bento-card-shadow: 0 1px 2px rgb(22 35 57 / 5%);
-  --na-bento-card-shadow-hover: 0 3px 8px rgb(22 35 57 / 9%);
+  --na-radius-lg: 16px;
+  --na-shadow-sm: 0 1px 3px rgb(15 23 42 / 5%), 0 1px 2px rgb(15 23 42 / 3%);
+  --na-shadow-md: 0 10px 26px -6px rgb(15 23 42 / 11%);
+  --na-bento-card-shadow: 0 1px 2px rgb(15 23 42 / 5%);
+  --na-bento-card-shadow-hover: 0 6px 16px -4px rgb(15 23 42 / 10%);
   --na-bento-surface: color-mix(in srgb, var(--na-primary) 7%, var(--na-card));
   --na-bento-subtle: color-mix(in srgb, var(--na-primary) 3%, var(--na-card));
 
@@ -32,25 +35,28 @@ html.bento {
 }
 
 html.bento.dark {
-  --na-background: #0f131a;
-  --na-card: #171d27;
+  --na-background: #0b0f17;
+  --na-card: #131924;
   --na-card-foreground: #f4f7fb;
-  --na-popover: #1c2430;
-  --na-muted: #202a38;
-  --na-muted-foreground: #a8b5c7;
-  --na-border: #2b3748;
-  --na-border-strong: #3b4b60;
-  --na-input: #3b4b60;
-  --na-sidebar: #121923;
-  --na-sidebar-border: #2b3748;
-  --na-table-header: #1b2430;
-  --na-table-hover: #202a38;
-  --na-shadow-sm: 0 1px 2px rgb(0 0 0 / 28%);
-  --na-shadow-md: 0 8px 14px rgb(0 0 0 / 38%);
-  --na-bento-card-shadow: 0 1px 2px rgb(0 0 0 / 24%);
-  --na-bento-card-shadow-hover: 0 3px 8px rgb(0 0 0 / 32%);
+  --na-surface-subtle: #18202e;
+  --na-popover: #192231;
+  --na-muted: #1e2838;
+  --na-muted-foreground: #9db0c8;
+  --na-glass-bg: rgb(19 25 36 / 84%);
+  --na-glass-border: rgb(42 54 74 / 80%);
+  --na-border: #273347;
+  --na-border-strong: #394a64;
+  --na-input: #394a64;
+  --na-sidebar: #0f1520;
+  --na-sidebar-border: #273347;
+  --na-table-header: #17202e;
+  --na-table-hover: #1d2737;
+  --na-shadow-sm: 0 2px 6px rgb(0 0 0 / 32%);
+  --na-shadow-md: 0 12px 30px -6px rgb(0 0 0 / 48%);
+  --na-bento-card-shadow: 0 1px 3px rgb(0 0 0 / 26%);
+  --na-bento-card-shadow-hover: 0 8px 20px -4px rgb(0 0 0 / 42%);
   --na-bento-surface: color-mix(in srgb, var(--na-primary) 12%, var(--na-card));
-  --na-bento-subtle: color-mix(in srgb, var(--na-primary) 7%, var(--na-card));
+  --na-bento-subtle: color-mix(in srgb, var(--na-primary) 6%, var(--na-card));
 
   color-scheme: dark;
 }
@@ -68,8 +74,8 @@ html.bento .settings-content {
 /* Application frame */
 html.bento .na-header {
   border-bottom-color: var(--na-border);
-  background: var(--na-card);
-  box-shadow: 0 1px 0 rgb(22 35 57 / 3%);
+  background: var(--na-glass-bg);
+  box-shadow: 0 1px 0 rgb(15 23 42 / 3%);
 }
 
 html.bento .na-sidebar {
@@ -279,7 +285,21 @@ html.bento .el-button:is(
 ):not(.is-plain, .is-link, .is-text) {
   border-color: transparent;
   background: var(--na-button-accent);
-  box-shadow: 0 4px 11px color-mix(in srgb, var(--na-button-accent) 28%, transparent);
+  color: var(--na-button-on-accent);
+  box-shadow: 0 4px 12px -2px color-mix(in srgb, var(--na-button-accent) 32%, transparent);
+}
+
+html.bento .el-button:is(
+  .el-button--primary,
+  .el-button--success,
+  .el-button--warning,
+  .el-button--danger,
+  .el-button--info
+):not(.is-disabled, .is-plain, .is-link, .is-text):hover {
+  border-color: transparent;
+  background: var(--na-button-accent-hover);
+  color: var(--na-button-on-accent);
+  box-shadow: 0 6px 16px -3px color-mix(in srgb, var(--na-button-accent) 40%, transparent);
 }
 
 html.bento .el-button.is-disabled,
@@ -334,8 +354,10 @@ html.bento .el-pagination .el-pager li {
 }
 
 html.bento .el-pagination .el-pager li.is-active {
-  background: color-mix(in srgb, var(--na-primary) 12%, var(--na-card));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--na-primary) 25%, transparent);
+  border-color: var(--na-primary);
+  background: var(--na-primary);
+  color: var(--na-on-primary);
+  box-shadow: 0 3px 10px -2px color-mix(in srgb, var(--na-primary) 35%, transparent);
 }
 
 html.bento :is(.el-dialog, .el-drawer, .el-message-box) {

@@ -6,7 +6,7 @@
     :aria-label="title"
   >
     <span class="na-empty-state__icon" aria-hidden="true">
-      <el-icon><Document /></el-icon>
+      <el-icon><component :is="icon || Document" /></el-icon>
     </span>
     <div class="na-empty-state__content">
       <h3>{{ title }}</h3>
@@ -33,7 +33,8 @@ defineProps({
   title: { type: String, required: true },
   description: { type: String, default: '' },
   highlights: { type: Array, default: () => [] },
-  compact: { type: Boolean, default: false }
+  compact: { type: Boolean, default: false },
+  icon: { type: [Object, Function], default: null }
 })
 </script>
 
@@ -41,16 +42,18 @@ defineProps({
 .na-empty-state {
   display: grid;
   min-width: 0;
-  min-height: 220px;
+  min-height: 210px;
   grid-template-columns: 48px minmax(0, 1fr);
   align-items: center;
   gap: 16px;
   padding: 24px 28px;
-  background: color-mix(in srgb, var(--na-primary) 3%, var(--na-card));
+  border: 1px dashed color-mix(in srgb, var(--na-primary) 22%, var(--na-border));
+  border-radius: var(--na-radius);
+  background: color-mix(in srgb, var(--na-primary) 3%, var(--na-surface-subtle));
 }
 
 .na-empty-state.is-compact {
-  min-height: 148px;
+  min-height: 140px;
   padding: 18px 20px;
 }
 
@@ -59,7 +62,8 @@ defineProps({
   width: 48px;
   height: 48px;
   place-items: center;
-  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--na-primary) 20%, var(--na-border));
+  border-radius: 12px;
   background: var(--na-primary-soft);
   color: var(--na-primary);
   font-size: 22px;
@@ -73,7 +77,7 @@ defineProps({
   margin: 0;
   color: var(--na-foreground);
   font-size: .9375rem;
-  font-weight: 660;
+  font-weight: 650;
   line-height: 1.4;
 }
 
@@ -89,7 +93,7 @@ defineProps({
 .na-empty-state ul {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: 6px 14px;
   margin: 11px 0 0;
   padding: 0;
   list-style: none;
@@ -112,6 +116,7 @@ defineProps({
   grid-column: 2;
   align-items: center;
   justify-content: flex-start;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

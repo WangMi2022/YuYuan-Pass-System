@@ -2,6 +2,7 @@
   <div class="na-page na-page--list profile-page">
     <!-- 1. 顶部宽幅个人档案名片 Studio Banner (占满宽度，高度紧凑精致) -->
     <header class="profile-hero-banner" aria-labelledby="profile-title">
+      <AmbientCanvas preset="constellation" intensity="subtle" />
       <div class="hero-left">
         <!-- 头像区 -->
         <div class="avatar-box">
@@ -636,6 +637,7 @@ import {
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/pinia/modules/user'
 import SelectImage from '@/components/selectImage/selectImage.vue'
+import AmbientCanvas from '@/components/three/AmbientCanvas.vue'
 
 defineOptions({
   name: 'Person'
@@ -1026,16 +1028,24 @@ watch(() => userStore.userInfo.headerImg, async (val) => {
 
 /* 1. 顶部宽幅个人档案 Studio Hero */
 .profile-hero-banner {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 20px;
   padding: 20px 24px;
-  border-radius: 16px;
+  border-radius: var(--na-radius-lg);
   border: 1px solid var(--na-border);
-  background: linear-gradient(135deg, color-mix(in srgb, var(--na-primary) 6%, var(--na-card)) 0%, var(--na-card) 60%);
-  box-shadow: 0 4px 20px -4px rgb(0 0 0 / 4%);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--na-primary) 7%, var(--na-card)) 0%, var(--na-card) 62%);
+  box-shadow: var(--na-shadow-sm);
+}
+
+.hero-left,
+.hero-right {
+  position: relative;
+  z-index: 1;
 }
 
 .hero-left {
@@ -1053,7 +1063,7 @@ watch(() => userStore.userInfo.headerImg, async (val) => {
   .avatar-ring {
     padding: 3px;
     border-radius: 50%;
-    background: linear-gradient(135deg, var(--na-primary) 0%, #38bdf8 100%);
+    background: linear-gradient(135deg, var(--na-primary) 0%, var(--na-chart-2) 100%);
     box-shadow: 0 6px 16px color-mix(in srgb, var(--na-primary) 24%, transparent);
     transition: transform 200ms ease;
 

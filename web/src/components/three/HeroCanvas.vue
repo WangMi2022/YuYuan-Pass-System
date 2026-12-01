@@ -9,8 +9,10 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as THREE from 'three'
-import { useThreeScene } from './useThreeScene'
+import { readThemeCssColor, useThreeScene } from './useThreeScene'
 import { useAppStore } from '@/pinia/modules/app'
+
+defineOptions({ name: 'HeroCanvas' })
 
 const props = defineProps({
   particleCountX: { type: Number, default: 52 },
@@ -25,39 +27,32 @@ const containerRef = ref(null)
 let cameraRef = null
 let hostElement = null
 
-// Meshes & Geometries references for lifecycle disposal
-let floorPointsMesh = null
-let floorLinesMesh = null
-let floorGeometry = null
-let floorLineGeometry = null
-let floorMaterial = null
-let floorLineMaterial = null
+// Theme color smooth lerping
+const targetPrimary = new THREE.Color('#6d5dfb')
+const currentPrimary = new THREE.Color('#6d5dfb')
+const targetAccent = new THREE.Color('#0ea5e9')
+const currentAccent = new THREE.Color('#0ea5e9')
+const brightMix = new THREE.Color()
+const whiteColor = new THREE.Color('#ffffff')
 
-let hubPointsMesh = null
+// Scene elements
+let floorShaderUniforms = null
+let hubGyroGroup = null
+let hubGyroOuterMat = null
+let hubGyroInnerMat = null
+let hubCoreMat = null
+
 let hubGeometry = null
 let hubMaterial = null
-
-let nodePointsMesh = null
 let nodeGeometry = null
 let nodeMaterial = null
-
-let linkMesh = null
 let linkGeometry = null
 let linkMaterial = null
-
-let pulseMesh = null
 let pulseGeometry = null
 let pulseMaterial = null
-
-let motesMesh = null
 let motesGeometry = null
 let motesMaterial = null
-
 const radarRings = []
-
-let hubTexture = null
-let nodeTexture = null
-let pulseTexture = null
 
 const pointer = {
   x: 0,
@@ -67,14 +62,12 @@ const pointer = {
   active: false
 }
 
-// Deterministic pseudo-random helper
 function seededRandom(seed) {
-  const x = Math.sin(seed) * 10000
+  const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123
   return x - Math.floor(x)
 }
 
-// Procedural textures for high-performance glowing bloom
-function createBloomTexture({ innerColor = 'rgba(255, 255, 255, 1)', midColor = 'rgba(165, 180, 252, 0.75)', outerColor = 'rgba(99, 102, 241, 0.25)', size = 128 } = {}) {
+function createBloomTexture({ innerColor = 'rgba(255, 255, 255, 1)', midColor = 'rgba(199, 210, 254, 0.8)', outerColor = 'rgba(109, 93, 251, 0.28)', size = 128 } = {}) {
   const canvas = document.createElement('canvas')
   canvas.width = size
   canvas.height = size
@@ -84,9 +77,9 @@ function createBloomTexture({ innerColor = 'rgba(255, 255, 255, 1)', midColor = 
   const center = size / 2
   const gradient = ctx.createRadialGradient(center, center, 0, center, center, center)
   gradient.addColorStop(0, innerColor)
-  gradient.addColorStop(0.18, 'rgba(255, 255, 255, 0.95)')
-  gradient.addColorStop(0.4, midColor)
-  gradient.addColorStop(0.72, outerColor)
+  gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.92)')
+  gradient.addColorStop(0.45, midColor)
+  gradient.addColorStop(0.76, outerColor)
   gradient.addColorStop(1, 'rgba(0, 0, 0, 0)')
 
   ctx.fillStyle = gradient
@@ -99,13 +92,13 @@ function createBloomTexture({ innerColor = 'rgba(255, 255, 255, 1)', midColor = 
   return tex
 }
 
-function createRadarRingGeometry(segments = 72) {
+function createRingGeometry(radius = 1, segments = 80) {
   const positions = new Float32Array(segments * 3)
   for (let i = 0; i < segments; i++) {
     const theta = (i / segments) * Math.PI * 2
-    positions[i * 3 + 0] = Math.cos(theta)
+    positions[i * 3] = Math.cos(theta) * radius
     positions[i * 3 + 1] = 0
-    positions[i * 3 + 2] = Math.sin(theta)
+    positions[i * 3 + 2] = Math.sin(theta) * radius
   }
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
@@ -119,67 +112,60 @@ const isDarkMode = computed(() => {
   return false
 })
 
-function getThemeColor() {
-  if (appStore.config.primaryColor) {
-    return appStore.config.primaryColor
-  }
-  if (typeof window !== 'undefined') {
-    const val = getComputedStyle(document.documentElement).getPropertyValue('--na-primary').trim()
-    if (val) return val
-  }
-  return '#6366F1'
+function syncThemeTargets() {
+  const primaryHex = appStore.config.primaryColor || readThemeCssColor('--na-primary', '#6d5dfb')
+  const accentHex = readThemeCssColor('--na-chart-2', '#0ea5e9')
+  targetPrimary.set(primaryHex)
+  targetAccent.set(accentHex)
 }
 
-function updateMaterialStyle() {
-  const themeHex = getThemeColor()
-  const primary = new THREE.Color(themeHex)
-  const bright = primary.clone().lerp(new THREE.Color('#FFFFFF'), 0.65)
+function applyMaterialColors() {
   const dark = isDarkMode.value
+  brightMix.copy(currentPrimary).lerp(whiteColor, dark ? 0.58 : 0.25)
 
   if (hubMaterial) {
-    hubMaterial.color.copy(bright)
-    hubMaterial.opacity = dark ? 0.96 : 0.78
-    hubMaterial.size = dark ? 15.0 : 12.0
+    hubMaterial.color.copy(brightMix)
+    hubMaterial.opacity = dark ? 0.94 : 0.78
+    hubMaterial.size = dark ? 14.5 : 11.5
   }
-
   if (nodeMaterial) {
-    nodeMaterial.color.copy(primary)
-    nodeMaterial.opacity = dark ? 0.88 : 0.68
-    nodeMaterial.size = dark ? 7.8 : 6.2
+    nodeMaterial.color.copy(currentPrimary)
+    nodeMaterial.opacity = dark ? 0.84 : 0.62
+    nodeMaterial.size = dark ? 7.2 : 5.8
   }
-
   if (pulseMaterial) {
-    pulseMaterial.color.copy(bright)
-    pulseMaterial.opacity = dark ? 0.98 : 0.82
-    pulseMaterial.size = dark ? 9.5 : 7.6
+    pulseMaterial.color.copy(brightMix)
+    pulseMaterial.opacity = dark ? 0.96 : 0.8
+    pulseMaterial.size = dark ? 9.2 : 7.4
   }
-
   if (linkMaterial) {
-    linkMaterial.color.copy(primary)
-    linkMaterial.opacity = dark ? 0.28 : 0.16
+    linkMaterial.color.copy(currentPrimary)
+    linkMaterial.opacity = dark ? 0.26 : 0.14
   }
-
-  if (floorMaterial) {
-    floorMaterial.color.copy(primary)
-    floorMaterial.opacity = dark ? 0.62 : 0.38
-    floorMaterial.size = dark ? 4.6 : 3.8
-  }
-
-  if (floorLineMaterial) {
-    floorLineMaterial.color.copy(primary)
-    floorLineMaterial.opacity = dark ? 0.15 : 0.08
-  }
-
-  radarRings.forEach((ring) => {
-    if (ring.material) {
-      ring.material.color.copy(bright)
-    }
-  })
-
   if (motesMaterial) {
-    motesMaterial.color.copy(bright)
-    motesMaterial.opacity = dark ? 0.85 : 0.55
-    motesMaterial.size = dark ? 6.5 : 5.0
+    motesMaterial.color.copy(brightMix)
+    motesMaterial.opacity = dark ? 0.78 : 0.45
+    motesMaterial.size = dark ? 5.8 : 4.5
+  }
+  if (hubGyroOuterMat) {
+    hubGyroOuterMat.color.copy(currentPrimary)
+    hubGyroOuterMat.opacity = dark ? 0.32 : 0.18
+  }
+  if (hubGyroInnerMat) {
+    hubGyroInnerMat.color.copy(currentAccent)
+    hubGyroInnerMat.opacity = dark ? 0.36 : 0.2
+  }
+  if (hubCoreMat) {
+    hubCoreMat.color.copy(brightMix)
+    hubCoreMat.opacity = dark ? 0.32 : 0.16
+  }
+  radarRings.forEach((ring) => {
+    if (ring.material) ring.material.color.copy(brightMix)
+  })
+  if (floorShaderUniforms) {
+    floorShaderUniforms.uColorA.value.copy(currentPrimary)
+    floorShaderUniforms.uColorB.value.copy(currentAccent)
+    floorShaderUniforms.uOpacity.value = dark ? 0.72 : 0.44
   }
 }
 
@@ -198,17 +184,15 @@ function handlePointerLeave() {
   pointer.targetY = 0
 }
 
-// 6 Core Asset Management Hubs coordinates in 3D Space
 const HUB_SPECS = [
-  { name: 'HQ', pos: [0, 8, -4], scale: 1.45, phase: 0 },
-  { name: 'Equipment', pos: [-36, 12, -18], scale: 1.2, phase: 1.2 },
-  { name: 'IT_Cloud', pos: [34, 15, -14], scale: 1.25, phase: 2.1 },
-  { name: 'Logistics', pos: [-26, 3, 16], scale: 1.15, phase: 3.4 },
-  { name: 'Finance', pos: [28, 5, 18], scale: 1.18, phase: 4.6 },
-  { name: 'RiskRadar', pos: [-2, 22, -26], scale: 1.3, phase: 5.5 }
+  { name: 'HQ', pos: [0, 8, -4], phase: 0 },
+  { name: 'Equipment', pos: [-38, 12, -18], phase: 1.2 },
+  { name: 'IT_Cloud', pos: [36, 15, -14], phase: 2.1 },
+  { name: 'Logistics', pos: [-26, 3, 16], phase: 3.4 },
+  { name: 'Finance', pos: [28, 5, 18], phase: 4.6 },
+  { name: 'RiskRadar', pos: [-2, 22, -26], phase: 5.5 }
 ]
 
-// Simulation states
 const constellationNodes = []
 const constellationLinks = []
 const nodeToLinks = []
@@ -218,9 +202,9 @@ function buildAssetConstellation() {
   const hubCount = HUB_SPECS.length
   const hubIdxList = []
 
-  // 1. Add Primary Hubs
   HUB_SPECS.forEach((hub, idx) => {
-    const node = {
+    hubIdxList.push(constellationNodes.length)
+    constellationNodes.push({
       x: hub.pos[0],
       y: hub.pos[1],
       z: hub.pos[2],
@@ -228,16 +212,11 @@ function buildAssetConstellation() {
       baseY: hub.pos[1],
       baseZ: hub.pos[2],
       isHub: true,
-      hubIdx: idx,
-      scale: hub.scale,
       phase: hub.phase,
-      speed: 0.75 + idx * 0.12
-    }
-    hubIdxList.push(constellationNodes.length)
-    constellationNodes.push(node)
+      speed: 0.68 + idx * 0.11
+    })
   })
 
-  // 2. Add Satellites around each Hub
   HUB_SPECS.forEach((hub, hIdx) => {
     const satCount = 5 + (hIdx % 2)
     for (let s = 0; s < satCount; s++) {
@@ -245,7 +224,6 @@ function buildAssetConstellation() {
       const angle = (s / satCount) * Math.PI * 2 + seededRandom(seed * 3) * 0.55
       const dist = 9.5 + seededRandom(seed * 7) * 8.5
       const yOff = (seededRandom(seed * 13) - 0.5) * 9.0
-
       const sx = hub.pos[0] + Math.cos(angle) * dist
       const sy = Math.max(1, hub.pos[1] + yOff)
       const sz = hub.pos[2] + Math.sin(angle) * (dist * 0.85)
@@ -258,18 +236,13 @@ function buildAssetConstellation() {
         baseY: sy,
         baseZ: sz,
         isHub: false,
-        hubIdx: hIdx,
-        scale: 0.85 + seededRandom(seed * 17) * 0.35,
         phase: seed * 1.5,
-        speed: 0.85 + seededRandom(seed * 19) * 0.45
+        speed: 0.78 + seededRandom(seed * 19) * 0.42
       })
     }
   })
 
-  // Initialize adjacency table
-  for (let i = 0; i < constellationNodes.length; i++) {
-    nodeToLinks.push([])
-  }
+  for (let i = 0; i < constellationNodes.length; i++) nodeToLinks.push([])
 
   function addLink(fromIdx, toIdx) {
     if (fromIdx >= 0 && fromIdx < constellationNodes.length && toIdx >= 0 && toIdx < constellationNodes.length && fromIdx !== toIdx) {
@@ -280,173 +253,162 @@ function buildAssetConstellation() {
     }
   }
 
-  // Inter-Hub Primary Backbone Arteries
   const backbonePairs = [
     [0, 1], [0, 2], [0, 3], [0, 4], [0, 5],
     [1, 3], [2, 4], [1, 5], [2, 5], [3, 4]
   ]
   backbonePairs.forEach(([a, b]) => addLink(hubIdxList[a], hubIdxList[b]))
 
-  // Hub-to-satellite & satellite ring connections
   let curClusterStart = hubCount
-  HUB_SPECS.forEach((hub, hIdx) => {
+  HUB_SPECS.forEach((_, hIdx) => {
     const satCount = 5 + (hIdx % 2)
     for (let s = 0; s < satCount; s++) {
       const sIdx = curClusterStart + s
       addLink(hubIdxList[hIdx], sIdx)
-      if (s > 0) {
-        addLink(sIdx - 1, sIdx)
-      }
+      if (s > 0) addLink(sIdx - 1, sIdx)
     }
     addLink(curClusterStart + satCount - 1, curClusterStart)
     curClusterStart += satCount
   })
 
-  // Inter-cluster bridges (Equipment <-> Logistics, IT <-> Finance, HQ <-> Satellites)
   addLink(hubCount + 1, hubCount + 8)
   addLink(hubCount + 14, hubCount + 22)
   addLink(hubCount + 3, hubCount + 28)
 
-  // Initialize telemetry flowing data pulses
-  const pulseCount = 30
+  const pulseCount = 32
   for (let p = 0; p < pulseCount; p++) {
     const linkIdx = Math.floor(seededRandom(p * 17) * constellationLinks.length)
     telemetryPulses.push({
       linkIdx,
       progress: seededRandom(p * 23),
-      speed: 0.28 + seededRandom(p * 31) * 0.42,
+      speed: 0.28 + seededRandom(p * 31) * 0.4,
       forward: seededRandom(p * 47) > 0.5
     })
   }
 }
 
-const { isAvailable, start, stop } = useThreeScene(containerRef, {
+const { isAvailable, start, stop, renderSingleFrame } = useThreeScene(containerRef, {
   fov: 48,
   cameraPos: [0, 44, 108],
   lookAt: [0, 4, -4],
+  maxDpr: 2,
   onInit({ scene, camera }) {
     cameraRef = camera
+    syncThemeTargets()
+    currentPrimary.copy(targetPrimary)
+    currentAccent.copy(targetAccent)
 
-    // Build Constellation graph
     constellationNodes.length = 0
     constellationLinks.length = 0
     nodeToLinks.length = 0
     telemetryPulses.length = 0
+    radarRings.length = 0
     buildAssetConstellation()
 
-    // Create Textures
-    hubTexture = createBloomTexture({
+    const hubTexture = createBloomTexture({ size: 128 })
+    const nodeTexture = createBloomTexture({ size: 96 })
+    const pulseTexture = createBloomTexture({
       innerColor: 'rgba(255, 255, 255, 1)',
-      midColor: 'rgba(224, 231, 255, 0.95)',
-      outerColor: 'rgba(99, 102, 241, 0.38)',
-      size: 128
-    })
-
-    nodeTexture = createBloomTexture({
-      innerColor: 'rgba(255, 255, 255, 1)',
-      midColor: 'rgba(199, 210, 254, 0.85)',
-      outerColor: 'rgba(99, 102, 241, 0.22)',
-      size: 96
-    })
-
-    pulseTexture = createBloomTexture({
-      innerColor: 'rgba(255, 255, 255, 1)',
-      midColor: 'rgba(255, 255, 255, 0.98)',
+      midColor: 'rgba(255, 255, 255, 0.96)',
       outerColor: 'rgba(129, 140, 248, 0.45)',
       size: 96
     })
 
-    // 1. Asset Hub Points Mesh
+    // 1. Asset Hub Points
     const hubPositions = new Float32Array(HUB_SPECS.length * 3)
     for (let h = 0; h < HUB_SPECS.length; h++) {
-      hubPositions[h * 3 + 0] = constellationNodes[h].x
+      hubPositions[h * 3] = constellationNodes[h].x
       hubPositions[h * 3 + 1] = constellationNodes[h].y
       hubPositions[h * 3 + 2] = constellationNodes[h].z
     }
     hubGeometry = new THREE.BufferGeometry()
     hubGeometry.setAttribute('position', new THREE.BufferAttribute(hubPositions, 3))
     hubMaterial = new THREE.PointsMaterial({
-      size: isDarkMode.value ? 15.0 : 12.0,
+      size: 13,
       map: hubTexture,
       transparent: true,
-      opacity: isDarkMode.value ? 0.96 : 0.78,
-      depthWrite: false,
-      blending: THREE.NormalBlending
+      opacity: 0.85,
+      depthWrite: false
     })
-    hubPointsMesh = new THREE.Points(hubGeometry, hubMaterial)
-    scene.add(hubPointsMesh)
+    scene.add(new THREE.Points(hubGeometry, hubMaterial))
 
-    // 2. Satellite Nodes Mesh
+    // 2. Sculpted 3D Gyroscopic Wireframe around HQ Hub
+    hubGyroGroup = new THREE.Group()
+    hubGyroGroup.position.set(HUB_SPECS[0].pos[0], HUB_SPECS[0].pos[1], HUB_SPECS[0].pos[2])
+
+    const outerRingGeo = createRingGeometry(11.5, 72)
+    hubGyroOuterMat = new THREE.LineBasicMaterial({ color: currentPrimary.clone(), transparent: true, opacity: 0.24, depthWrite: false })
+    const outerGyro = new THREE.LineLoop(outerRingGeo, hubGyroOuterMat)
+    outerGyro.rotation.x = 0.45
+    hubGyroGroup.add(outerGyro)
+
+    const innerRingGeo = createRingGeometry(7.8, 64)
+    hubGyroInnerMat = new THREE.LineBasicMaterial({ color: currentAccent.clone(), transparent: true, opacity: 0.28, depthWrite: false })
+    const innerGyro = new THREE.LineLoop(innerRingGeo, hubGyroInnerMat)
+    innerGyro.rotation.set(-0.6, 0.3, 0.5)
+    hubGyroGroup.add(innerGyro)
+
+    const coreIco = new THREE.IcosahedronGeometry(4.2, 0)
+    const coreEdges = new THREE.EdgesGeometry(coreIco)
+    coreIco.dispose()
+    hubCoreMat = new THREE.LineBasicMaterial({ color: currentPrimary.clone(), transparent: true, opacity: 0.22, depthWrite: false })
+    hubGyroGroup.add(new THREE.LineSegments(coreEdges, hubCoreMat))
+    scene.add(hubGyroGroup)
+
+    // 3. Satellite Nodes
     const satCount = constellationNodes.length - HUB_SPECS.length
     const satPositions = new Float32Array(satCount * 3)
     for (let s = 0; s < satCount; s++) {
       const node = constellationNodes[HUB_SPECS.length + s]
-      satPositions[s * 3 + 0] = node.x
+      satPositions[s * 3] = node.x
       satPositions[s * 3 + 1] = node.y
       satPositions[s * 3 + 2] = node.z
     }
     nodeGeometry = new THREE.BufferGeometry()
     nodeGeometry.setAttribute('position', new THREE.BufferAttribute(satPositions, 3))
     nodeMaterial = new THREE.PointsMaterial({
-      size: isDarkMode.value ? 7.8 : 6.2,
+      size: 6.5,
       map: nodeTexture,
       transparent: true,
-      opacity: isDarkMode.value ? 0.88 : 0.68,
-      depthWrite: false,
-      blending: THREE.NormalBlending
+      opacity: 0.72,
+      depthWrite: false
     })
-    nodePointsMesh = new THREE.Points(nodeGeometry, nodeMaterial)
-    scene.add(nodePointsMesh)
+    scene.add(new THREE.Points(nodeGeometry, nodeMaterial))
 
-    // 3. Topology Conduit Lines Mesh
+    // 4. Topology Conduit Lines
     const linkPositions = new Float32Array(constellationLinks.length * 6)
-    for (let l = 0; l < constellationLinks.length; l++) {
-      const link = constellationLinks[l]
-      const fNode = constellationNodes[link.from]
-      const tNode = constellationNodes[link.to]
-      linkPositions[l * 6 + 0] = fNode.x
-      linkPositions[l * 6 + 1] = fNode.y
-      linkPositions[l * 6 + 2] = fNode.z
-      linkPositions[l * 6 + 3] = tNode.x
-      linkPositions[l * 6 + 4] = tNode.y
-      linkPositions[l * 6 + 5] = tNode.z
-    }
     linkGeometry = new THREE.BufferGeometry()
     linkGeometry.setAttribute('position', new THREE.BufferAttribute(linkPositions, 3))
     linkMaterial = new THREE.LineBasicMaterial({
-      color: new THREE.Color(getThemeColor()),
+      color: currentPrimary.clone(),
       transparent: true,
-      opacity: isDarkMode.value ? 0.28 : 0.16,
+      opacity: 0.18,
       depthWrite: false
     })
-    linkMesh = new THREE.LineSegments(linkGeometry, linkMaterial)
-    scene.add(linkMesh)
+    scene.add(new THREE.LineSegments(linkGeometry, linkMaterial))
 
-    // 4. Flowing Telemetry Pulses Mesh
+    // 5. Flowing Telemetry Pulses
     const pulsePositions = new Float32Array(telemetryPulses.length * 3)
     pulseGeometry = new THREE.BufferGeometry()
     pulseGeometry.setAttribute('position', new THREE.BufferAttribute(pulsePositions, 3))
     pulseMaterial = new THREE.PointsMaterial({
-      size: isDarkMode.value ? 9.5 : 7.6,
+      size: 8.5,
       map: pulseTexture,
       transparent: true,
-      opacity: isDarkMode.value ? 0.98 : 0.82,
+      opacity: 0.88,
       depthWrite: false,
       blending: THREE.AdditiveBlending
     })
-    pulseMesh = new THREE.Points(pulseGeometry, pulseMaterial)
-    scene.add(pulseMesh)
+    scene.add(new THREE.Points(pulseGeometry, pulseMaterial))
 
-    // 5. Concentric Radar Waves (Cyber Posture Scan)
+    // 6. Concentric Radar Waves
     const radarCenter = HUB_SPECS[0].pos
-    const ringOffsets = [0, 24, 48]
-    radarRings.length = 0
-    const ringBaseGeo = createRadarRingGeometry(72)
-    ringOffsets.forEach((offset) => {
+    const ringBaseGeo = createRingGeometry(1, 80)
+    ;[0, 28, 56].forEach((offset) => {
       const ringMat = new THREE.LineBasicMaterial({
-        color: new THREE.Color(getThemeColor()),
+        color: currentPrimary.clone(),
         transparent: true,
-        opacity: 0.35,
+        opacity: 0.25,
         depthWrite: false
       })
       const ringMesh = new THREE.LineLoop(ringBaseGeo, ringMat)
@@ -455,7 +417,7 @@ const { isAvailable, start, stop } = useThreeScene(containerRef, {
       radarRings.push({ mesh: ringMesh, material: ringMat, offset })
     })
 
-    // 6. Base Spatial Holographic Coordinate Floor Matrix
+    // 7. GPU-Accelerated GLSL Harmonic Coordinate Wave Field (radial vignette, pointer ripple, dual-hue glow)
     const countX = props.particleCountX
     const countY = props.particleCountY
     const sep = props.separation
@@ -463,135 +425,161 @@ const { isAvailable, start, stop } = useThreeScene(containerRef, {
     const floorPos = new Float32Array(totalFloor * 3)
     const offsetX = ((countX - 1) * sep) / 2
     const offsetZ = ((countY - 1) * sep) / 2
-    const floorBaseY = -18
-
     let fIdx = 0
     for (let ix = 0; ix < countX; ix++) {
       for (let iy = 0; iy < countY; iy++) {
-        floorPos[fIdx] = ix * sep - offsetX
-        floorPos[fIdx + 1] = floorBaseY
-        floorPos[fIdx + 2] = iy * sep - offsetZ
-        fIdx += 3
+        floorPos[fIdx++] = ix * sep - offsetX
+        floorPos[fIdx++] = -18
+        floorPos[fIdx++] = iy * sep - offsetZ
       }
     }
-    floorGeometry = new THREE.BufferGeometry()
-    floorGeometry.setAttribute('position', new THREE.BufferAttribute(floorPos, 3))
-    floorMaterial = new THREE.PointsMaterial({
-      size: isDarkMode.value ? 4.6 : 3.8,
-      map: nodeTexture,
+    const floorGeo = new THREE.BufferGeometry()
+    floorGeo.setAttribute('position', new THREE.BufferAttribute(floorPos, 3))
+
+    floorShaderUniforms = {
+      uTime: { value: 0 },
+      uPointer: { value: new THREE.Vector2(0, 0) },
+      uColorA: { value: currentPrimary.clone() },
+      uColorB: { value: currentAccent.clone() },
+      uOpacity: { value: 0.55 },
+      uMaxRadius: { value: Math.max(offsetX, offsetZ) * 1.15 },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) }
+    }
+    const floorMat = new THREE.ShaderMaterial({
+      uniforms: floorShaderUniforms,
       transparent: true,
-      opacity: isDarkMode.value ? 0.62 : 0.38,
       depthWrite: false,
-      blending: THREE.NormalBlending
-    })
-    floorPointsMesh = new THREE.Points(floorGeometry, floorMaterial)
-    scene.add(floorPointsMesh)
-
-    // Floor lines connecting adjacent coordinate cells
-    const floorLineIndices = []
-    for (let ix = 0; ix < countX; ix++) {
-      for (let iy = 0; iy < countY; iy++) {
-        const i = ix * countY + iy
-        if (ix < countX - 1) {
-          floorLineIndices.push(i, (ix + 1) * countY + iy)
+      vertexShader: `
+        uniform float uTime;
+        uniform vec2 uPointer;
+        uniform float uMaxRadius;
+        uniform float uPixelRatio;
+        varying float vElevation;
+        varying float vFade;
+        void main() {
+          vec3 p = position;
+          float dist = length(p.xz);
+          float ripple = sin(dist * 0.085 - uTime * 1.25) * 1.85;
+          float waveX = cos(p.x * 0.032 + uTime * 0.72) * 1.1;
+          float waveZ = sin(p.z * 0.042 + uTime * 0.62) * 0.85;
+          vec2 normPos = vec2(p.x / max(uMaxRadius * 0.75, 1.0), p.z / max(uMaxRadius * 0.55, 1.0));
+          float pDist = length(normPos - uPointer);
+          float pointerLift = exp(-pDist * 2.4) * 7.2;
+          float dy = ripple + waveX + waveZ + pointerLift;
+          p.y += dy;
+          vElevation = clamp((dy + 3.5) / 11.0, 0.0, 1.0);
+          vFade = smoothstep(uMaxRadius, uMaxRadius * 0.24, dist);
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = (2.6 + vElevation * 3.0) * uPixelRatio * (92.0 / max(-mv.z, 20.0));
         }
-        if (iy < countY - 1 && iy % 2 === 0) {
-          floorLineIndices.push(i, ix * countY + (iy + 1))
+      `,
+      fragmentShader: `
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        uniform float uOpacity;
+        varying float vElevation;
+        varying float vFade;
+        void main() {
+          float d = length(gl_PointCoord - vec2(0.5));
+          if (d > 0.5) discard;
+          float soft = pow(1.0 - d * 2.0, 1.55);
+          vec3 col = mix(uColorA, uColorB, vElevation * 0.78);
+          gl_FragColor = vec4(col, soft * vFade * uOpacity);
         }
-      }
-    }
-    floorLineGeometry = new THREE.BufferGeometry()
-    floorLineGeometry.setAttribute('position', floorGeometry.getAttribute('position'))
-    floorLineGeometry.setIndex(floorLineIndices)
-    floorLineMaterial = new THREE.LineBasicMaterial({
-      color: new THREE.Color(getThemeColor()),
-      transparent: true,
-      opacity: isDarkMode.value ? 0.15 : 0.08,
-      depthWrite: false
+      `
     })
-    floorLinesMesh = new THREE.LineSegments(floorLineGeometry, floorLineMaterial)
-    scene.add(floorLinesMesh)
+    scene.add(new THREE.Points(floorGeo, floorMat))
 
-    // 7. Ambient Telemetry Motes
-    const moteCount = 36
+    // 8. Ambient Floating Motes
+    const moteCount = 34
     const motePositions = new Float32Array(moteCount * 3)
     for (let m = 0; m < moteCount * 3; m += 3) {
-      motePositions[m] = (seededRandom(m + 1) - 0.5) * offsetX * 1.7
-      motePositions[m + 1] = 6 + seededRandom(m + 3) * 28
-      motePositions[m + 2] = (seededRandom(m + 5) - 0.5) * offsetZ * 1.5
+      motePositions[m] = (seededRandom(m + 1) - 0.5) * offsetX * 1.55
+      motePositions[m + 1] = 6 + seededRandom(m + 3) * 26
+      motePositions[m + 2] = (seededRandom(m + 5) - 0.5) * offsetZ * 1.4
     }
     motesGeometry = new THREE.BufferGeometry()
     motesGeometry.setAttribute('position', new THREE.BufferAttribute(motePositions, 3))
     motesMaterial = new THREE.PointsMaterial({
-      size: isDarkMode.value ? 6.5 : 5.0,
+      size: 5.5,
       map: hubTexture,
       transparent: true,
-      opacity: isDarkMode.value ? 0.85 : 0.55,
-      depthWrite: false,
-      blending: THREE.NormalBlending
+      opacity: 0.6,
+      depthWrite: false
     })
-    motesMesh = new THREE.Points(motesGeometry, motesMaterial)
-    scene.add(motesMesh)
+    scene.add(new THREE.Points(motesGeometry, motesMaterial))
 
-    updateMaterialStyle()
+    applyMaterialColors()
   },
   onRender({ elapsed, delta }) {
-    if (!hubGeometry || !floorGeometry) return
+    if (!hubGeometry || !linkGeometry) return
+
+    // Smoothly transition theme colors
+    currentPrimary.lerp(targetPrimary, 0.08)
+    currentAccent.lerp(targetAccent, 0.08)
+    applyMaterialColors()
 
     const isPaused = props.paused
     const dt = isPaused ? 0 : Math.min(delta || 0.016, 0.05)
-    const time = elapsed * 1.05
+    const time = elapsed * 1.02
 
-    // Pointer smooth damping
-    pointer.x += (pointer.targetX - pointer.x) * 0.05
-    pointer.y += (pointer.targetY - pointer.y) * 0.05
+    pointer.x += (pointer.targetX - pointer.x) * 0.055
+    pointer.y += (pointer.targetY - pointer.y) * 0.055
 
-    // Parallax camera tilt
     if (cameraRef) {
-      cameraRef.position.x = pointer.x * 14
-      cameraRef.position.y = 44 + pointer.y * 6
-      cameraRef.lookAt(pointer.x * 4, 4 + pointer.y * 2, -4)
+      cameraRef.position.x = pointer.x * 13
+      cameraRef.position.y = 44 + pointer.y * 5.5
+      cameraRef.lookAt(pointer.x * 3.5, 4 + pointer.y * 2, -4)
     }
 
-    // 1. Animate Asset Constellation Nodes (Breathing & Subtle 3D Orbit Floating)
+    if (floorShaderUniforms) {
+      if (!isPaused) floorShaderUniforms.uTime.value = time
+      floorShaderUniforms.uPointer.value.set(pointer.x, -pointer.y)
+    }
+
+    // 1. Animate Constellation Nodes
     for (let i = 0; i < constellationNodes.length; i++) {
       const node = constellationNodes[i]
-      if (!isPaused) {
-        node.phase += dt * node.speed
-      }
-      const floatY = Math.sin(node.phase) * (node.isHub ? 1.3 : 0.8)
-      const floatX = Math.cos(node.phase * 0.8) * (node.isHub ? 0.6 : 0.4)
-      node.y = node.baseY + floatY
-      node.x = node.baseX + floatX
+      if (!isPaused) node.phase += dt * node.speed
+      node.y = node.baseY + Math.sin(node.phase) * (node.isHub ? 1.25 : 0.78)
+      node.x = node.baseX + Math.cos(node.phase * 0.8) * (node.isHub ? 0.55 : 0.36)
     }
 
-    // Update Hub Points
+    if (hubGyroGroup) {
+      hubGyroGroup.position.set(constellationNodes[0].x, constellationNodes[0].y, constellationNodes[0].z)
+      if (!isPaused) {
+        hubGyroGroup.rotation.y += dt * 0.24
+        hubGyroGroup.children[0].rotation.z += dt * 0.18
+        hubGyroGroup.children[1].rotation.x -= dt * 0.22
+        hubGyroGroup.children[2].rotation.y -= dt * 0.32
+      }
+    }
+
     const hubPosArray = hubGeometry.attributes.position.array
     for (let h = 0; h < HUB_SPECS.length; h++) {
-      hubPosArray[h * 3 + 0] = constellationNodes[h].x
+      hubPosArray[h * 3] = constellationNodes[h].x
       hubPosArray[h * 3 + 1] = constellationNodes[h].y
       hubPosArray[h * 3 + 2] = constellationNodes[h].z
     }
     hubGeometry.attributes.position.needsUpdate = true
 
-    // Update Satellite Nodes
     const satPosArray = nodeGeometry.attributes.position.array
     const satCount = constellationNodes.length - HUB_SPECS.length
     for (let s = 0; s < satCount; s++) {
       const n = constellationNodes[HUB_SPECS.length + s]
-      satPosArray[s * 3 + 0] = n.x
+      satPosArray[s * 3] = n.x
       satPosArray[s * 3 + 1] = n.y
       satPosArray[s * 3 + 2] = n.z
     }
     nodeGeometry.attributes.position.needsUpdate = true
 
-    // Update Topology Links
     const linkPosArray = linkGeometry.attributes.position.array
     for (let l = 0; l < constellationLinks.length; l++) {
       const link = constellationLinks[l]
       const fNode = constellationNodes[link.from]
       const tNode = constellationNodes[link.to]
-      linkPosArray[l * 6 + 0] = fNode.x
+      linkPosArray[l * 6] = fNode.x
       linkPosArray[l * 6 + 1] = fNode.y
       linkPosArray[l * 6 + 2] = fNode.z
       linkPosArray[l * 6 + 3] = tNode.x
@@ -600,7 +588,7 @@ const { isAvailable, start, stop } = useThreeScene(containerRef, {
     }
     linkGeometry.attributes.position.needsUpdate = true
 
-    // 2. Animate Flowing Telemetry Pulses
+    // 2. Flowing Telemetry Pulses
     const pulsePosArray = pulseGeometry.attributes.position.array
     for (let p = 0; p < telemetryPulses.length; p++) {
       const pulse = telemetryPulses[p]
@@ -610,9 +598,9 @@ const { isAvailable, start, stop } = useThreeScene(containerRef, {
           pulse.progress = 0
           const curLink = constellationLinks[pulse.linkIdx]
           const targetNode = pulse.forward ? curLink.to : curLink.from
-          const nextLinkCandidates = nodeToLinks[targetNode]
-          if (nextLinkCandidates && nextLinkCandidates.length > 0) {
-            const pick = nextLinkCandidates[Math.floor(seededRandom(p + time) * nextLinkCandidates.length)]
+          const candidates = nodeToLinks[targetNode]
+          if (candidates && candidates.length > 0) {
+            const pick = candidates[Math.floor(seededRandom(p + time) * candidates.length)]
             pulse.linkIdx = pick
             pulse.forward = constellationLinks[pick].from === targetNode
           } else {
@@ -620,78 +608,37 @@ const { isAvailable, start, stop } = useThreeScene(containerRef, {
           }
         }
       }
-
       const activeLink = constellationLinks[pulse.linkIdx]
       const fNode = constellationNodes[activeLink.from]
       const tNode = constellationNodes[activeLink.to]
       const t = pulse.forward ? pulse.progress : (1 - pulse.progress)
-
-      pulsePosArray[p * 3 + 0] = fNode.x + (tNode.x - fNode.x) * t
+      pulsePosArray[p * 3] = fNode.x + (tNode.x - fNode.x) * t
       pulsePosArray[p * 3 + 1] = fNode.y + (tNode.y - fNode.y) * t
       pulsePosArray[p * 3 + 2] = fNode.z + (tNode.z - fNode.z) * t
     }
     pulseGeometry.attributes.position.needsUpdate = true
 
-    // 3. Animate Radar Scanner Rings (Expanding concentric cyber sweep)
-    const maxRadarRadius = 86
+    // 3. Concentric Radar Sweeps
+    const maxRadarRadius = 84
     const dark = isDarkMode.value
     radarRings.forEach((ring) => {
       if (!isPaused) {
-        ring.offset += dt * 14.0
-        if (ring.offset >= maxRadarRadius) {
-          ring.offset -= maxRadarRadius
-        }
+        ring.offset += dt * 13.5
+        if (ring.offset >= maxRadarRadius) ring.offset -= maxRadarRadius
       }
       const r = ring.offset + 2.5
       ring.mesh.scale.set(r, 1, r)
       ring.mesh.rotation.y = time * 0.08
-
       const alphaProgress = Math.max(0, 1 - r / maxRadarRadius)
-      ring.material.opacity = Math.pow(alphaProgress, 1.35) * (dark ? 0.42 : 0.22)
+      ring.material.opacity = Math.pow(alphaProgress, 1.4) * (dark ? 0.38 : 0.2)
     })
 
-    // 4. Animate Base Spatial Coordinate Floor
-    const floorPositions = floorGeometry.attributes.position.array
-    const countX = props.particleCountX
-    const countY = props.particleCountY
-    const floorBaseY = -18
-
-    let idx = 0
-    for (let ix = 0; ix < countX; ix++) {
-      for (let iy = 0; iy < countY; iy++) {
-        const u = ix / countX
-        const v = iy / countY
-        const px = floorPositions[idx]
-        const pz = floorPositions[idx + 2]
-        const distCenter = Math.sqrt(px * px + pz * pz)
-
-        // Expansive digital ripple
-        const ripple = Math.sin(distCenter * 0.09 - time * 1.3) * 1.6
-        const waveX = Math.cos(u * 5.0 + time * 0.8) * 0.9
-        const waveZ = Math.sin(v * 4.2 + time * 0.7) * 0.7
-
-        let pointerShift = 0
-        if (pointer.active || Math.abs(pointer.x) > 0.01 || Math.abs(pointer.y) > 0.01) {
-          const normPx = (u - 0.5) * 2.2
-          const normPy = (v - 0.5) * 2.2
-          const distSq = (normPx - pointer.x) * (normPx - pointer.x) + (normPy - pointer.y) * (normPy - pointer.y)
-          if (distSq < 1.2) {
-            pointerShift = Math.cos(Math.sqrt(distSq) * Math.PI * 0.5) * 6.5
-          }
-        }
-
-        floorPositions[idx + 1] = floorBaseY + ripple + waveX + waveZ + pointerShift
-        idx += 3
-      }
-    }
-    floorGeometry.attributes.position.needsUpdate = true
-
-    // 5. Animate Floating Telemetry Motes
+    // 4. Floating Motes
     if (motesGeometry) {
       const motesPos = motesGeometry.attributes.position.array
       for (let m = 0; m < motesPos.length; m += 3) {
         if (!isPaused) {
-          motesPos[m + 1] += Math.sin(time * 1.2 + m) * 0.035
+          motesPos[m + 1] += Math.sin(time * 1.15 + m) * 0.032
         }
       }
       motesGeometry.attributes.position.needsUpdate = true
@@ -705,9 +652,7 @@ onMounted(() => {
     hostElement.addEventListener('pointermove', handlePointerMove, { passive: true })
     hostElement.addEventListener('pointerleave', handlePointerLeave, { passive: true })
   }
-  if (props.paused) {
-    stop()
-  }
+  if (props.paused) stop()
 })
 
 onBeforeUnmount(() => {
@@ -716,49 +661,16 @@ onBeforeUnmount(() => {
     hostElement.removeEventListener('pointerleave', handlePointerLeave)
     hostElement = null
   }
-
-  // Safe disposal of Three.js objects
-  hubGeometry?.dispose()
-  nodeGeometry?.dispose()
-  linkGeometry?.dispose()
-  pulseGeometry?.dispose()
-  floorGeometry?.dispose()
-  floorLineGeometry?.dispose()
-  motesGeometry?.dispose()
-
-  hubMaterial?.dispose()
-  nodeMaterial?.dispose()
-  linkMaterial?.dispose()
-  pulseMaterial?.dispose()
-  floorMaterial?.dispose()
-  floorLineMaterial?.dispose()
-  motesMaterial?.dispose()
-
-  radarRings.forEach((ring) => {
-    ring.mesh?.geometry?.dispose()
-    ring.material?.dispose()
-  })
-  radarRings.length = 0
-
-  hubTexture?.dispose()
-  nodeTexture?.dispose()
-  pulseTexture?.dispose()
 })
 
 watch(() => props.paused, (isPaused) => {
-  if (isPaused) {
-    stop()
-  } else {
-    start()
-  }
+  if (isPaused) stop()
+  else start()
 })
 
-watch(() => appStore.config.primaryColor, () => {
-  updateMaterialStyle()
-})
-
-watch(() => appStore.config.darkMode, () => {
-  updateMaterialStyle()
+watch([() => appStore.config.primaryColor, () => appStore.config.darkMode, () => appStore.isDark], () => {
+  syncThemeTargets()
+  if (props.paused) renderSingleFrame()
 })
 
 defineExpose({ isAvailable })
@@ -774,15 +686,17 @@ defineExpose({ isAvailable })
   pointer-events: none;
   z-index: 0;
 }
+
 .hero-canvas-container :deep(canvas) {
   display: block;
   width: 100% !important;
   height: 100% !important;
   outline: none;
 }
+
 @media (prefers-reduced-motion: reduce) {
   .hero-canvas-container {
-    opacity: 0.22;
+    opacity: 0.24;
   }
 }
 </style>

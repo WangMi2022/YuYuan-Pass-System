@@ -1,61 +1,82 @@
 <template>
-  <section class="na-sidebar-tip" aria-label="资产管理小贴士">
-    <div class="na-sidebar-tip__content">
+  <section class="na-sidebar-tip" aria-label="工作区快捷提示">
+    <div class="na-sidebar-tip__head">
+      <span class="na-sidebar-tip__badge" aria-hidden="true">
+        <svg viewBox="0 0 20 20" fill="none">
+          <circle cx="10" cy="10" r="7.2" stroke="currentColor" stroke-width="1.5" opacity=".32" />
+          <circle cx="10" cy="10" r="3.4" stroke="currentColor" stroke-width="1.6" />
+          <circle cx="10" cy="2.8" r="1.4" fill="currentColor" />
+        </svg>
+      </span>
       <strong>资产管理小贴士</strong>
-      <p>定期核对资产状态，让盘点与维护更高效。</p>
     </div>
-    <svg
-      class="na-sidebar-tip__illustration"
-      viewBox="0 0 120 68"
-      role="img"
-      aria-label="桌面绿植插图"
-    >
-      <path class="plant-stem" d="M60 49V18M60 35C49 33 44 27 42 19M60 41C72 39 78 32 80 24M60 28C68 25 72 20 74 14" />
-      <path class="plant-leaf plant-leaf--soft" d="M41 18c10 0 16 5 18 15-10 0-16-5-18-15Z" />
-      <path class="plant-leaf" d="M82 23c-11 0-18 6-21 17 11 0 18-6 21-17Z" />
-      <path class="plant-leaf" d="M75 12c-8 1-13 6-14 15 8-1 13-6 14-15Z" />
-      <path class="plant-leaf plant-leaf--soft" d="M51 27c-8 1-13 6-14 14 8-1 13-6 14-14Z" />
-      <path class="plant-pot" d="M48 47h24l-3 14H51l-3-14Z" />
-      <path class="plant-base" d="M42 62h36" />
-    </svg>
+    <p>定期核对资产状态，按 <kbd>Ctrl K</kbd> 快速直达模块。</p>
   </section>
 </template>
 
 <script setup>
-  defineOptions({ name: 'SidebarTipCard' })
+defineOptions({ name: 'SidebarTipCard' })
 </script>
 
 <style scoped lang="scss">
-  .na-sidebar-tip {
-    position: absolute;
-    right: 12px;
-    bottom: 50px;
-    left: 12px;
-    height: 88px;
-    overflow: hidden;
-    border: 1px solid var(--sidebar-line);
-    border-radius: 6px;
-    background: var(--sidebar-surface);
-    color: var(--sidebar-text-strong);
-    box-shadow: none;
+.na-sidebar-tip {
+  position: absolute;
+  right: 10px;
+  bottom: 52px;
+  left: 10px;
+  padding: 11px 12px;
+  border: 1px solid color-mix(in srgb, var(--na-primary) 18%, var(--sidebar-line));
+  border-radius: var(--na-radius-sm);
+  background: color-mix(in srgb, var(--na-primary) 6%, var(--sidebar-shell));
+  color: var(--sidebar-text-strong);
+}
+
+.na-sidebar-tip__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.na-sidebar-tip__badge {
+  display: grid;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--na-primary-soft);
+  color: var(--na-primary);
+
+  svg {
+    width: 14px;
+    height: 14px;
   }
-  .na-sidebar-tip::before { position: absolute; inset: 11px auto 11px 0; width: 2px; border-radius: 0 2px 2px 0; background: var(--na-primary); content: ''; }
-  .na-sidebar-tip__content { position: relative; z-index: 1; width: calc(100% - 56px); padding: 11px 0 0 13px; }
-  .na-sidebar-tip__content strong { display: block; font-size: 11px; font-weight: 650; line-height: 1.5; }
-  .na-sidebar-tip__content p { margin: 3px 0 0; color: var(--sidebar-text); font-size: 9px; line-height: 1.55; }
-  .na-sidebar-tip__illustration {
-    position: absolute;
-    right: 4px;
-    bottom: 6px;
-    width: 60px;
-    height: 44px;
-    color: color-mix(in srgb, var(--na-primary) 72%, white);
-    opacity: .72;
-  }
-  .plant-stem { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; }
-  .plant-leaf { fill: currentColor; opacity: .82; }
-  .plant-leaf--soft { opacity: .46; }
-  .plant-pot { fill: color-mix(in srgb, var(--na-primary) 22%, var(--sidebar-surface)); stroke: color-mix(in srgb, var(--na-primary) 42%, var(--sidebar-line)); stroke-width: 1.5; }
-  .plant-base { fill: none; stroke: var(--sidebar-line); stroke-linecap: round; stroke-width: 3; }
-  @media (max-height: 680px) { .na-sidebar-tip { display: none; } }
+}
+
+.na-sidebar-tip strong {
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.na-sidebar-tip p {
+  margin: 6px 0 0;
+  color: var(--sidebar-text);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.na-sidebar-tip kbd {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid var(--sidebar-line);
+  border-radius: 4px;
+  background: var(--na-card);
+  color: var(--na-foreground);
+  font: 600 9.5px/1.4 var(--na-font-mono);
+}
+
+@media (max-height: 680px) {
+  .na-sidebar-tip { display: none; }
+}
 </style>

@@ -1312,8 +1312,8 @@ onBeforeUnmount(() => {
   margin-bottom: 12px;
   padding: 8px 12px;
   border-radius: 999px;
-  background: #ecfdf3;
-  color: #15803d;
+  background: var(--na-success-soft);
+  color: var(--na-success);
   font-size: 13px;
   font-weight: 600;
 }
@@ -1322,8 +1322,8 @@ onBeforeUnmount(() => {
   width: 8px;
   height: 8px;
   border-radius: 999px;
-  background: #22c55e;
-  box-shadow: 0 0 0 5px rgb(34 197 94 / 14%);
+  background: var(--na-success);
+  box-shadow: 0 0 0 5px var(--na-success-soft);
 }
 
 .excel-tip {
@@ -1343,9 +1343,9 @@ onBeforeUnmount(() => {
 .excel-table-wrap {
   max-height: min(60vh, 640px);
   overflow: auto;
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 12px;
-  background: #fff;
+  border: 1px solid var(--na-border);
+  border-radius: var(--na-radius);
+  background: var(--na-card);
 }
 
 .excel-preview-table {
@@ -1353,7 +1353,7 @@ onBeforeUnmount(() => {
   min-width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  color: var(--el-text-color-primary);
+  color: var(--na-foreground);
   font-size: 13px;
   table-layout: fixed;
 }
@@ -1364,9 +1364,9 @@ onBeforeUnmount(() => {
   max-width: 320px;
   height: 36px;
   padding: 8px 10px;
-  border-right: 1px solid var(--el-border-color-lighter);
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  background: #fff;
+  border-right: 1px solid var(--na-border);
+  border-bottom: 1px solid var(--na-border);
+  background: var(--na-card);
   line-height: 1.45;
   text-align: left;
   vertical-align: middle;
@@ -1377,8 +1377,8 @@ onBeforeUnmount(() => {
   position: sticky;
   z-index: 2;
   top: 0;
-  background: #f8fafc;
-  color: var(--el-text-color-secondary);
+  background: var(--na-table-header);
+  color: var(--na-muted-foreground);
   font-weight: 700;
   text-align: center;
 }
@@ -1390,8 +1390,8 @@ onBeforeUnmount(() => {
   left: 0;
   min-width: 54px;
   width: 54px;
-  background: #f8fafc;
-  color: var(--el-text-color-secondary);
+  background: var(--na-table-header);
+  color: var(--na-muted-foreground);
   text-align: center;
   font-weight: 600;
 }

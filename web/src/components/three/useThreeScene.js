@@ -3,12 +3,47 @@ import * as THREE from 'three'
 import { useDocumentVisibility, usePreferredReducedMotion } from '@vueuse/core'
 
 /**
- * useThreeScene manages Three.js scene lifecycle, resize events, WebGL fallback,
- * and visibility/motion state.
+ * Recursively disposes geometries, materials, and textures owned by a Three.js object.
+ */
+export function disposeObject3D(root) {
+  if (!root) return
+  root.traverse((obj) => {
+    if (obj.geometry) {
+      obj.geometry.dispose()
+    }
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+      mats.forEach((mat) => {
+        if (!mat) return
+        for (const value of Object.values(mat)) {
+          if (value && typeof value === 'object' && typeof value.dispose === 'function' && value.isTexture) {
+            value.dispose()
+          }
+        }
+        mat.dispose()
+      })
+    }
+  })
+}
+
+/**
+ * Resolves a CSS custom property on documentElement with safe fallback.
+ */
+export function readThemeCssColor(varName, fallback = '#6d5dfb') {
+  if (typeof window === 'undefined') return fallback
+  const val = getComputedStyle(document.documentElement).getPropertyValue(varName).trim()
+  return val || fallback
+}
+
+/**
+ * useThreeScene manages Three.js scene lifecycle, container ResizeObserver,
+ * IntersectionObserver viewport pausing, WebGL context loss recovery,
+ * tab visibility pausing, reduced-motion single-frame rendering, and GPU cleanup.
  */
 export function useThreeScene(containerRef, options = {}) {
   const isAvailable = ref(false)
   const isRunning = ref(false)
+  const isIntersecting = ref(true)
   const visibility = useDocumentVisibility()
   const motionPreference = usePreferredReducedMotion()
 
@@ -17,20 +52,29 @@ export function useThreeScene(containerRef, options = {}) {
   let renderer = null
   let animationFrameId = null
   let resizeObserver = null
-  let clock = new THREE.Clock()
+  let intersectionObserver = null
+  let contextLost = false
+  let lastRenderTime = 0
+  const clock = new THREE.Clock()
 
   const {
     fov = 55,
-    near = 1,
+    near = 0.5,
     far = 1000,
     cameraPos = [0, 45, 110],
     lookAt = [0, 0, 0],
     alpha = true,
     antialias = true,
+    maxDpr = 2,
+    targetFps = 60,
+    powerPreference = 'high-performance',
     onInit = null,
     onRender = null,
-    onResize = null
+    onResize = null,
+    onDispose = null
   } = options
+
+  const minFrameInterval = targetFps > 0 && targetFps < 60 ? 1000 / targetFps : 0
 
   function checkWebGLSupport() {
     try {
@@ -38,6 +82,19 @@ export function useThreeScene(containerRef, options = {}) {
       return Boolean(window.WebGLRenderingContext && (canvas.getContext('webgl2') || canvas.getContext('webgl')))
     } catch {
       return false
+    }
+  }
+
+  function handleContextLost(event) {
+    event.preventDefault()
+    contextLost = true
+    stop()
+  }
+
+  function handleContextRestored() {
+    contextLost = false
+    if (visibility.value === 'visible' && isIntersecting.value) {
+      start()
     }
   }
 
@@ -57,10 +114,12 @@ export function useThreeScene(containerRef, options = {}) {
       renderer = new THREE.WebGLRenderer({
         alpha,
         antialias,
-        powerPreference: 'high-performance'
+        powerPreference
       })
       renderer.setSize(width, height)
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr))
+      renderer.domElement.addEventListener('webglcontextlost', handleContextLost, false)
+      renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored, false)
       container.appendChild(renderer.domElement)
     } catch (e) {
       console.warn('Three.js WebGL initialization skipped:', e)
@@ -81,18 +140,39 @@ export function useThreeScene(containerRef, options = {}) {
           if (typeof onResize === 'function') {
             onResize({ width: newW, height: newH, camera, renderer })
           }
+          if (!isRunning.value && !contextLost) {
+            renderSingleFrame()
+          }
         }
       }
     })
     resizeObserver.observe(container)
 
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        ([entry]) => {
+          isIntersecting.value = Boolean(entry?.isIntersecting)
+          syncPlayback()
+        },
+        { threshold: 0.01 }
+      )
+      intersectionObserver.observe(container)
+    }
+
     isAvailable.value = true
     return true
   }
 
-  function tick() {
-    if (!isRunning.value) return
-    const delta = clock.getDelta()
+  function tick(now) {
+    if (!isRunning.value || contextLost) return
+    animationFrameId = requestAnimationFrame(tick)
+
+    if (minFrameInterval > 0 && now - lastRenderTime < minFrameInterval) {
+      return
+    }
+    lastRenderTime = now
+
+    const delta = Math.min(clock.getDelta(), 0.05)
     const elapsed = clock.getElapsedTime()
 
     if (typeof onRender === 'function') {
@@ -102,18 +182,24 @@ export function useThreeScene(containerRef, options = {}) {
     if (renderer && scene && camera) {
       renderer.render(scene, camera)
     }
+  }
 
-    animationFrameId = requestAnimationFrame(tick)
+  function renderSingleFrame() {
+    if (!renderer || !scene || !camera || contextLost) return
+    if (typeof onRender === 'function') {
+      onRender({ scene, camera, renderer, delta: 0, elapsed: clock.getElapsedTime(), THREE, clock })
+    }
+    renderer.render(scene, camera)
   }
 
   function start() {
-    if (!isAvailable.value || isRunning.value) return
+    if (!isAvailable.value || isRunning.value || contextLost) return
     if (motionPreference.value === 'reduce') {
-      // If motion is reduced, render a single frame and do not loop
-      if (renderer && scene && camera) renderer.render(scene, camera)
+      renderSingleFrame()
       return
     }
     isRunning.value = true
+    lastRenderTime = performance.now()
     clock.start()
     animationFrameId = requestAnimationFrame(tick)
   }
@@ -126,12 +212,15 @@ export function useThreeScene(containerRef, options = {}) {
     }
   }
 
-  function renderSingleFrame() {
-    if (renderer && scene && camera) {
-      if (typeof onRender === 'function') {
-        onRender({ scene, camera, renderer, delta: 0, elapsed: 0, THREE, clock })
+  function syncPlayback() {
+    if (!isAvailable.value || contextLost) return
+    if (visibility.value === 'visible' && isIntersecting.value && motionPreference.value !== 'reduce') {
+      start()
+    } else {
+      stop()
+      if (motionPreference.value === 'reduce') {
+        renderSingleFrame()
       }
-      renderer.render(scene, camera)
     }
   }
 
@@ -141,16 +230,28 @@ export function useThreeScene(containerRef, options = {}) {
       resizeObserver.disconnect()
       resizeObserver = null
     }
+    if (intersectionObserver) {
+      intersectionObserver.disconnect()
+      intersectionObserver = null
+    }
+    if (typeof onDispose === 'function') {
+      onDispose({ scene, camera, renderer })
+    }
+    if (scene) {
+      disposeObject3D(scene)
+      scene.clear()
+      scene = null
+    }
     if (renderer) {
-      if (renderer.domElement && renderer.domElement.parentNode) {
-        renderer.domElement.parentNode.removeChild(renderer.domElement)
+      if (renderer.domElement) {
+        renderer.domElement.removeEventListener('webglcontextlost', handleContextLost)
+        renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored)
+        if (renderer.domElement.parentNode) {
+          renderer.domElement.parentNode.removeChild(renderer.domElement)
+        }
       }
       renderer.dispose()
       renderer = null
-    }
-    if (scene) {
-      scene.clear()
-      scene = null
     }
     camera = null
     isAvailable.value = false
@@ -158,8 +259,10 @@ export function useThreeScene(containerRef, options = {}) {
 
   onMounted(() => {
     if (init()) {
-      if (visibility.value === 'visible') {
+      if (visibility.value === 'visible' && isIntersecting.value) {
         start()
+      } else {
+        renderSingleFrame()
       }
     }
   })
@@ -168,21 +271,8 @@ export function useThreeScene(containerRef, options = {}) {
     cleanup()
   })
 
-  watch(visibility, (state) => {
-    if (state === 'visible') {
-      start()
-    } else {
-      stop()
-    }
-  })
-
-  watch(motionPreference, (pref) => {
-    if (pref === 'reduce') {
-      stop()
-      renderSingleFrame()
-    } else if (visibility.value === 'visible') {
-      start()
-    }
+  watch([visibility, motionPreference], () => {
+    syncPlayback()
   })
 
   return {

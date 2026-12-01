@@ -1,5 +1,5 @@
 /*
- * Design tokens — the single source of truth for the SaaS theme.
+ * Design tokens — the single source of truth for the unified SaaS studio theme.
  * Light values on :root, dark values on html.dark.
  *
  * Primary tokens (--na-primary and friends, --na-chart-1) are re-injected at
@@ -9,14 +9,21 @@
  */
 
 :root {
-  /* surfaces */
-  --na-background: #f6f5fa;
-  --na-foreground: #19172c;
+  color-scheme: light;
+
+  /* surfaces — calm architectural alabaster + pure card elevation */
+  --na-background: #f4f6fb;
+  --na-foreground: #0f172a;
   --na-card: #ffffff;
-  --na-card-foreground: #19172c;
+  --na-card-foreground: #0f172a;
+  --na-surface-subtle: #f8fafd;
   --na-popover: #ffffff;
-  --na-muted: #f3f2f7;
-  --na-muted-foreground: #706b82;
+  --na-muted: #edf1f8;
+  --na-muted-foreground: #5b667d;
+
+  /* frosted glass surfaces */
+  --na-glass-bg: rgb(255 255 255 / 82%);
+  --na-glass-border: rgb(226 232 240 / 78%);
 
   /* primary — runtime-injected, fallback = indigo */
   --na-primary: #6d5dfb;
@@ -24,15 +31,15 @@
   --na-primary-hover: #5948eb;
   --na-primary-soft: rgb(109 93 251 / 10%);
   --na-accent: rgb(109 93 251 / 12%);
-  --na-accent-foreground: #5543e9;
-  --na-ring: rgb(109 93 251 / 20%);
+  --na-accent-foreground: #5040d8;
+  --na-ring: rgb(109 93 251 / 22%);
 
   /* lines */
-  --na-border: #e2e0ec;
-  --na-border-strong: #d5d1e2;
-  --na-input: #d5d1e2;
+  --na-border: #e2e7f0;
+  --na-border-strong: #cbd4e3;
+  --na-input: #cfd8e6;
 
-  /* status */
+  /* semantic status */
   --na-success: #059669;
   --na-success-soft: rgb(5 150 105 / 10%);
   --na-action-success: #047857;
@@ -57,24 +64,37 @@
   --na-chart-4: #f59e0b;
   --na-chart-5: #8b5cf6;
   --na-chart-6: #f43f5e;
-  --na-chart-grid: #ececee;
-  --na-chart-label: #71717a;
+  --na-chart-grid: #e8edf5;
+  --na-chart-label: #64748b;
 
   /* shell */
   --na-sidebar: #ffffff;
-  --na-sidebar-border: #e2e0ec;
-  --na-table-header: #faf9fc;
-  --na-table-hover: #f6f4fc;
+  --na-sidebar-border: #e2e7f0;
+  --na-table-header: #f7f9fc;
+  --na-table-hover: #f3f6fc;
 
   /* geometry & depth */
-  --na-radius: 14px;
-  --na-radius-sm: 9px;
-  --na-radius-lg: 14px;
-  --na-shadow-sm: 0 2px 4px rgb(53 45 111 / 4%);
-  --na-shadow-md: 0 12px 28px rgb(53 45 111 / 10%);
-  --na-header-height: 62px;
+  --na-radius-xs: 6px;
+  --na-radius-sm: 8px;
+  --na-radius: 12px;
+  --na-radius-lg: 16px;
+  --na-radius-pill: 999px;
+
+  --na-shadow-xs: 0 1px 2px rgb(15 23 42 / 4%);
+  --na-shadow-sm: 0 1px 3px rgb(15 23 42 / 5%), 0 1px 2px rgb(15 23 42 / 3%);
+  --na-shadow-md: 0 10px 28px -6px rgb(15 23 42 / 10%), 0 4px 10px -4px rgb(15 23 42 / 4%);
+  --na-shadow-lg: 0 22px 48px -12px rgb(15 23 42 / 16%), 0 8px 18px -6px rgb(15 23 42 / 6%);
+
+  --na-header-height: 60px;
   --na-tabs-height: 38px;
   --na-bottom-navigation-height: 56px;
+
+  /* motion curves */
+  --na-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --na-ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+  --na-duration-fast: 140ms;
+  --na-duration-base: 200ms;
+  --na-duration-slow: 320ms;
 
   /* spacing — 4pt product rhythm */
   --na-space-2xs: 4px;
@@ -86,58 +106,69 @@
   --na-space-2xl: 48px;
   --na-space-3xl: 64px;
 
-  --na-font-sans: 'Avenir Next', Avenir, 'Segoe UI', 'PingFang SC',
+  --na-font-sans: 'Inter', 'Avenir Next', 'Segoe UI', 'PingFang SC',
     'Microsoft YaHei', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --na-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo,
+    Monaco, Consolas, monospace;
 }
 
 html.dark {
-  /* surfaces */
-  --na-background: #0d0d12;
-  --na-foreground: #fafafa;
-  --na-card: #14141a;
-  --na-card-foreground: #fafafa;
-  --na-popover: #1c1b24;
-  --na-muted: #201f28;
-  --na-muted-foreground: #a1a1aa;
+  color-scheme: dark;
+
+  /* surfaces — deep obsidian slate with clear layer separation */
+  --na-background: #0b0d13;
+  --na-foreground: #f4f6fb;
+  --na-card: #131620;
+  --na-card-foreground: #f4f6fb;
+  --na-surface-subtle: #181c28;
+  --na-popover: #191e2b;
+  --na-muted: #1e2433;
+  --na-muted-foreground: #98a3b8;
+
+  /* frosted glass surfaces */
+  --na-glass-bg: rgb(19 22 32 / 82%);
+  --na-glass-border: rgb(44 52 72 / 78%);
 
   /* primary fallbacks (runtime override still applies) */
-  --na-primary-soft: rgb(109 93 251 / 16%);
-  --na-accent: rgb(109 93 251 / 20%);
+  --na-primary-soft: rgb(109 93 251 / 17%);
+  --na-accent: rgb(109 93 251 / 22%);
   --na-accent-foreground: #a5b4fc;
-  --na-ring: rgb(109 93 251 / 28%);
+  --na-ring: rgb(109 93 251 / 30%);
 
   /* lines */
-  --na-border: #2b2934;
-  --na-border-strong: #44414e;
-  --na-input: #44414e;
+  --na-border: #252c3d;
+  --na-border-strong: #374159;
+  --na-input: #374159;
 
   /* status — lifted for dark surfaces */
   --na-success: #34d399;
   --na-success-soft: rgb(52 211 153 / 14%);
-  --na-action-success: #34d399;
-  --na-on-success: #052e16;
+  --na-action-success: #10b981;
+  --na-on-success: #042f2e;
   --na-warning: #fbbf24;
   --na-warning-soft: rgb(251 191 36 / 14%);
-  --na-action-warning: #fbbf24;
+  --na-action-warning: #f59e0b;
   --na-on-warning: #422006;
   --na-danger: #f87171;
   --na-danger-soft: rgb(248 113 113 / 14%);
-  --na-action-danger: #f87171;
+  --na-action-danger: #ef4444;
   --na-on-danger: #450a0a;
   --na-info: #38bdf8;
   --na-info-soft: rgb(56 189 248 / 14%);
-  --na-action-info: #38bdf8;
+  --na-action-info: #0ea5e9;
   --na-on-info: #082f49;
 
-  --na-chart-grid: #232327;
-  --na-chart-label: #a1a1aa;
+  --na-chart-grid: #222838;
+  --na-chart-label: #94a3b8;
 
   /* shell */
-  --na-sidebar: #101015;
-  --na-sidebar-border: #2b2934;
-  --na-table-header: #19181f;
-  --na-table-hover: #201f28;
+  --na-sidebar: #10131c;
+  --na-sidebar-border: #252c3d;
+  --na-table-header: #171b27;
+  --na-table-hover: #1d2333;
 
-  --na-shadow-sm: 0 2px 6px rgb(0 0 0 / 42%);
-  --na-shadow-md: 0 12px 34px rgb(0 0 0 / 48%);
+  --na-shadow-xs: 0 1px 2px rgb(0 0 0 / 32%);
+  --na-shadow-sm: 0 2px 6px rgb(0 0 0 / 36%);
+  --na-shadow-md: 0 12px 32px -6px rgb(0 0 0 / 52%);
+  --na-shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 68%);
 }
