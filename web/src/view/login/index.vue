@@ -24,88 +24,91 @@
     </section>
 
     <main class="na-auth-main">
-      <section class="na-auth-panel" aria-labelledby="login-title">
-        <div>
-          <div class="na-auth-heading">
-            <span class="na-auth-logo">
-              <Logo :size="2.5" />
-            </span>
-            <h1 id="login-title">登录{{ brandingStore.systemName }}</h1>
-            <p v-if="brandingStore.subtitle" class="na-auth-subtitle">{{ brandingStore.subtitle }}</p>
-            <p>使用用户名或绑定邮箱继续访问工作台</p>
-          </div>
-          <el-form
-            ref="loginForm"
-            :model="loginFormData"
-            :rules="rules"
-            :validate-on-rule-change="false"
-            label-position="top"
-            class="na-auth-form"
-            @keyup.enter="submitForm"
-          >
-            <el-form-item label="用户名或邮箱" prop="username">
-              <el-input
-                v-model="loginFormData.username"
-                size="large"
-                placeholder="请输入用户名或邮箱"
-                autocomplete="username"
-              />
-            </el-form-item>
-            <el-form-item label="密码" prop="password">
-              <el-input
-                v-model="loginFormData.password"
-                show-password
-                size="large"
-                type="password"
-                placeholder="请输入密码"
-                autocomplete="current-password"
-              />
-            </el-form-item>
-            <el-form-item
-              v-if="loginFormData.openCaptcha"
-              label="验证码"
-              prop="captcha"
+      <div class="na-auth-panel-shell">
+        <div class="na-auth-panel-aura" aria-hidden="true" />
+        <section class="na-auth-panel" aria-labelledby="login-title">
+          <div class="na-auth-panel-inner">
+            <div class="na-auth-heading">
+              <span class="na-auth-logo">
+                <Logo :size="2.5" />
+              </span>
+              <h1 id="login-title">登录{{ brandingStore.systemName }}</h1>
+              <p v-if="brandingStore.subtitle" class="na-auth-subtitle">{{ brandingStore.subtitle }}</p>
+              <p>使用用户名或绑定邮箱继续访问工作台</p>
+            </div>
+            <el-form
+              ref="loginForm"
+              :model="loginFormData"
+              :rules="rules"
+              :validate-on-rule-change="false"
+              label-position="top"
+              class="na-auth-form"
+              @keyup.enter="submitForm"
             >
-              <div class="na-captcha-row">
+              <el-form-item label="用户名或邮箱" prop="username">
                 <el-input
-                  v-model="loginFormData.captcha"
-                  placeholder="请输入验证码"
+                  v-model="loginFormData.username"
                   size="large"
-                  inputmode="numeric"
-                  :maxlength="captchaRequiredLength"
-                  autocomplete="off"
+                  placeholder="请输入用户名或邮箱"
+                  autocomplete="username"
                 />
-                <button type="button" class="na-captcha" aria-label="刷新验证码" @click="loginVerify()">
-                  <img
-                    v-if="picPath"
-                    :src="picPath"
-                    alt="登录验证码"
+              </el-form-item>
+              <el-form-item label="密码" prop="password">
+                <el-input
+                  v-model="loginFormData.password"
+                  show-password
+                  size="large"
+                  type="password"
+                  placeholder="请输入密码"
+                  autocomplete="current-password"
+                />
+              </el-form-item>
+              <el-form-item
+                v-if="loginFormData.openCaptcha"
+                label="验证码"
+                prop="captcha"
+              >
+                <div class="na-captcha-row">
+                  <el-input
+                    v-model="loginFormData.captcha"
+                    placeholder="请输入验证码"
+                    size="large"
+                    inputmode="numeric"
+                    :maxlength="captchaRequiredLength"
+                    autocomplete="off"
                   />
-                </button>
-              </div>
-            </el-form-item>
-            <el-form-item class="na-submit-item">
-              <el-button
-                class="na-login-button"
-                type="primary"
-                size="large"
-                :loading="submitting"
-                @click="submitForm"
-              >登录</el-button>
-            </el-form-item>
-            <el-form-item v-if="isDev">
-              <el-button
-                class="na-login-button"
-                size="large"
-                @click="checkInit"
-              >前往初始化</el-button>
-            </el-form-item>
-          </el-form>
-          <p class="na-auth-security">
-            登录会话采用 JWT 鉴权，账号权限由系统角色统一控制。
-          </p>
-        </div>
-      </section>
+                  <button type="button" class="na-captcha" aria-label="刷新验证码" @click="loginVerify()">
+                    <img
+                      v-if="picPath"
+                      :src="picPath"
+                      alt="登录验证码"
+                    />
+                  </button>
+                </div>
+              </el-form-item>
+              <el-form-item class="na-submit-item">
+                <el-button
+                  class="na-login-button"
+                  type="primary"
+                  size="large"
+                  :loading="submitting"
+                  @click="submitForm"
+                >登录</el-button>
+              </el-form-item>
+              <el-form-item v-if="isDev">
+                <el-button
+                  class="na-login-button"
+                  size="large"
+                  @click="checkInit"
+                >前往初始化</el-button>
+              </el-form-item>
+            </el-form>
+            <p class="na-auth-security">
+              登录会话采用 JWT 鉴权，账号权限由系统角色统一控制。
+            </p>
+          </div>
+        </section>
+      </div>
     </main>
   </div>
 </template>
@@ -439,23 +442,155 @@ const checkInit = async () => {
   width: 100%;
   height: 100%;
   min-width: 0;
-  padding: 56px 48px;
+  padding: 40px 36px;
   border-left: 1px solid var(--na-border);
-  background: var(--na-card);
+  background: var(--na-background);
+}
+
+.na-auth-panel-shell {
+  position: relative;
+  width: min(100%, 420px);
+  border-radius: 22px;
+  isolation: isolate;
+}
+
+.na-auth-panel-aura {
+  position: absolute;
+  inset: -4px;
+  z-index: 0;
+  overflow: hidden;
+  border-radius: 26px;
+  opacity: 0.42;
+  filter: blur(20px);
+  pointer-events: none;
+  transition: opacity 280ms ease, filter 280ms ease;
+
+  &::before {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 220%;
+    aspect-ratio: 1;
+    background: conic-gradient(
+      from 0deg,
+      var(--na-primary) 0deg,
+      #38bdf8 55deg,
+      #10b981 115deg,
+      #f59e0b 175deg,
+      #f43f5e 235deg,
+      #a855f7 300deg,
+      var(--na-primary) 360deg
+    );
+    content: '';
+    transform: translate(-50%, -50%) rotate(0deg);
+    animation: auth-stream-spin 6.5s linear infinite;
+    will-change: transform;
+  }
+}
+
+.na-auth-panel-shell:hover .na-auth-panel-aura,
+.na-auth-panel-shell:focus-within .na-auth-panel-aura {
+  opacity: 0.68;
+  filter: blur(24px);
+}
+
+:global(html.dark) .na-auth-panel-aura {
+  opacity: 0.56;
+}
+
+:global(html.dark) .na-auth-panel-shell:hover .na-auth-panel-aura,
+:global(html.dark) .na-auth-panel-shell:focus-within .na-auth-panel-aura {
+  opacity: 0.82;
 }
 
 .na-auth-panel {
-  width: min(100%, 400px);
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  overflow: hidden;
+  padding: 2.5px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--na-border) 60%, transparent);
+  box-shadow: var(--na-shadow-md);
+
+  /* Primary prismatic flowing light ribbon */
+  &::before {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    z-index: 0;
+    width: 220%;
+    aspect-ratio: 1;
+    background: conic-gradient(
+      from 0deg,
+      transparent 0deg,
+      var(--na-primary) 32deg,
+      #38bdf8 86deg,
+      #34d399 140deg,
+      transparent 176deg,
+      transparent 192deg,
+      #f59e0b 228deg,
+      #f43f5e 282deg,
+      #a855f7 334deg,
+      transparent 360deg
+    );
+    content: '';
+    transform: translate(-50%, -50%) rotate(0deg);
+    animation: auth-stream-spin 5.4s linear infinite;
+    will-change: transform;
+  }
+
+  /* Secondary counter-flowing specular highlight */
+  &::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    z-index: 0;
+    width: 220%;
+    aspect-ratio: 1;
+    background: conic-gradient(
+      from 180deg,
+      transparent 0deg,
+      rgb(255 255 255 / 72%) 14deg,
+      transparent 44deg,
+      transparent 180deg,
+      rgb(255 255 255 / 62%) 196deg,
+      transparent 224deg,
+      transparent 360deg
+    );
+    content: '';
+    opacity: 0.72;
+    transform: translate(-50%, -50%) rotate(0deg);
+    animation: auth-stream-spin 5.4s linear infinite;
+    will-change: transform;
+  }
 }
 
-.na-auth-heading { margin-bottom: 32px; text-align: center; }
+.na-auth-panel-inner {
+  position: relative;
+  z-index: 1;
+  padding: 34px 32px 28px;
+  border-radius: 19.5px;
+  background: var(--na-card);
+}
+
+@keyframes auth-stream-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.na-auth-heading { margin-bottom: 28px; text-align: center; }
 
 .na-auth-logo {
   display: grid;
   place-items: center;
   width: 52px;
   height: 52px;
-  margin: 0 auto 18px;
+  margin: 0 auto 16px;
   border: 1px solid var(--na-border);
   border-radius: 14px;
   background: var(--na-card);
@@ -463,9 +598,9 @@ const checkInit = async () => {
 }
 
 .na-auth-logo > img { width: 36px; height: 36px; object-fit: contain; }
-.na-auth-heading h1 { margin: 0; color: var(--na-foreground); font-size: 24px; font-weight: 680; letter-spacing: -.025em; }
+.na-auth-heading h1 { margin: 0; color: var(--na-foreground); font-size: 23px; font-weight: 680; letter-spacing: -.025em; }
 .na-auth-heading p { margin: 8px 0 0; color: var(--na-muted-foreground); font-size: 13px; }
-.na-auth-form :deep(.el-form-item) { margin-bottom: 20px; }
+.na-auth-form :deep(.el-form-item) { margin-bottom: 18px; }
 .na-auth-form :deep(.el-form-item__label) { padding-bottom: 7px; }
 .na-auth-form :deep(.el-input__wrapper) { min-height: 44px; }
 .na-captcha-row { display: grid; grid-template-columns: 1fr 128px; gap: 10px; width: 100%; }
@@ -480,7 +615,7 @@ const checkInit = async () => {
 .na-captcha img { width: 100%; height: 100%; object-fit: cover; }
 .na-submit-item { margin-top: 4px; margin-bottom: 14px !important; }
 .na-login-button { width: 100%; min-height: 44px; }
-.na-auth-security { margin: 5px 0 0; color: var(--na-muted-foreground); font-size: 11px; line-height: 1.6; text-align: left; }
+.na-auth-security { margin: 6px 0 0; color: var(--na-muted-foreground); font-size: 11px; line-height: 1.6; text-align: center; }
 
 @media (max-width: 800px) {
   .na-auth-page {
@@ -495,14 +630,24 @@ const checkInit = async () => {
   .na-auth-main {
     min-height: calc(100vh - 190px);
     height: auto;
-    padding: 40px 24px;
+    padding: 28px 20px;
     border-top: 1px solid var(--na-border);
     border-left: 0;
   }
+  .na-auth-panel-inner { padding: 28px 22px 24px; }
 }
 
 @media (max-width: 480px) {
-  .na-auth-main { padding: 32px 20px; }
+  .na-auth-main { padding: 22px 14px; }
+  .na-auth-panel-inner { padding: 24px 18px 20px; }
   .na-captcha-row { grid-template-columns: 1fr 112px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .na-auth-panel-aura::before,
+  .na-auth-panel::before,
+  .na-auth-panel::after {
+    animation: none !important;
+  }
 }
 </style>
