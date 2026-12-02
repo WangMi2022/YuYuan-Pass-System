@@ -33,8 +33,6 @@
                 <Logo :size="2.5" />
               </span>
               <h1 id="login-title">登录{{ brandingStore.systemName }}</h1>
-              <p v-if="brandingStore.subtitle" class="na-auth-subtitle">{{ brandingStore.subtitle }}</p>
-              <p>使用用户名或绑定邮箱继续访问工作台</p>
             </div>
             <el-form
               ref="loginForm"
@@ -103,9 +101,6 @@
                 >前往初始化</el-button>
               </el-form-item>
             </el-form>
-            <p class="na-auth-security">
-              登录会话采用 JWT 鉴权，账号权限由系统角色统一控制。
-            </p>
           </div>
         </section>
       </div>
@@ -614,9 +609,8 @@ const checkInit = async () => {
   background: var(--na-muted);
 }
 .na-captcha img { width: 100%; height: 100%; object-fit: cover; }
-.na-submit-item { margin-top: 4px; margin-bottom: 14px !important; }
+.na-submit-item { margin-top: 6px; margin-bottom: 0 !important; }
 .na-login-button { width: 100%; min-height: 44px; }
-.na-auth-security { margin: 6px 0 0; color: var(--na-muted-foreground); font-size: 11px; line-height: 1.6; text-align: center; }
 
 @media (max-width: 800px) {
   .na-auth-page {
