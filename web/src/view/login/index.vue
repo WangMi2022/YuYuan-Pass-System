@@ -9,12 +9,19 @@
     >
       <img
         v-if="activeBackgroundUrl"
+        ref="bgImageRef"
         :src="activeBackgroundUrl"
         alt=""
         class="na-auth-bg-image"
         :class="{ 'is-loaded': backgroundLoaded }"
         @load="handleBackgroundLoad"
         @error="handleBackgroundError"
+      />
+      <WaterRippleCanvas
+        ref="waterRippleRef"
+        :image-el="bgImageRef"
+        :image-version="backgroundVersion"
+        :ready="backgroundLoaded"
       />
       <div class="na-auth-bg-scrim" aria-hidden="true" />
       <a class="na-auth-brand" href="#/login" :aria-label="`${brandingStore.systemName}登录页`">
@@ -23,7 +30,20 @@
       </a>
     </section>
 
-    <main class="na-auth-main">
+    <main
+      ref="authMainRef"
+      class="na-auth-main"
+      @pointerdown="handleMainRipple"
+    >
+      <div class="na-main-ripple-layer" aria-hidden="true">
+        <span
+          v-for="ripple in mainRipples"
+          :key="ripple.id"
+          class="na-surface-ripple"
+          :style="{ left: `${ripple.x}px`, top: `${ripple.y}px` }"
+          @animationend="removeMainRipple(ripple.id)"
+        />
+      </div>
       <div class="na-auth-panel-shell">
         <div class="na-auth-panel-aura" aria-hidden="true" />
         <section class="na-auth-panel" aria-labelledby="login-title">
@@ -90,8 +110,20 @@
                   type="primary"
                   size="large"
                   :loading="submitting"
+                  @pointerdown="handleButtonRipple"
                   @click="submitForm"
-                >登录</el-button>
+                >
+                  <span class="na-btn-ripple-layer" aria-hidden="true">
+                    <span
+                      v-for="ripple in buttonRipples"
+                      :key="ripple.id"
+                      class="na-btn-ripple"
+                      :style="{ left: `${ripple.x}px`, top: `${ripple.y}px`, width: `${ripple.size}px`, height: `${ripple.size}px` }"
+                      @animationend="removeButtonRipple(ripple.id)"
+                    />
+                  </span>
+                  <span class="na-btn-label">登录</span>
+                </el-button>
               </el-form-item>
               <el-form-item v-if="isDev">
                 <el-button
@@ -111,12 +143,13 @@
 <script setup>
 import { captcha } from '@/api/user'
 import { checkDB } from '@/api/initdb'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/pinia/modules/user'
 import { useBrandingStore } from '@/pinia'
 import Logo from '@/components/logo/index.vue'
+import WaterRippleCanvas from './components/WaterRippleCanvas.vue'
 import { isDev } from '@/utils/env.js'
 import { getCurrentLoginBackground } from '@/api/systemSettings'
 import defaultBackground from '@/assets/login_background.jpg'
@@ -195,6 +228,64 @@ const loginBackgroundUrl = ref(cachedBg?.url || '')
 const latestServerBackgroundUrl = ref('')
 const useDefaultFallback = ref(false)
 const backgroundLoaded = ref(false)
+const backgroundVersion = ref(0)
+const bgImageRef = ref(null)
+const waterRippleRef = ref(null)
+const authMainRef = ref(null)
+
+let rippleSeed = 0
+const mainRipples = ref([])
+const buttonRipples = ref([])
+
+const isReducedMotion = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+const handleMainRipple = (event) => {
+  if (isReducedMotion()) return
+  const mainEl = authMainRef.value
+  if (!mainEl) return
+  if (event.target?.closest?.('.na-auth-panel-shell')) return
+
+  const rect = mainEl.getBoundingClientRect()
+  const id = ++rippleSeed
+  mainRipples.value.push({
+    id,
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top
+  })
+  if (mainRipples.value.length > 8) {
+    mainRipples.value.shift()
+  }
+}
+
+const removeMainRipple = (id) => {
+  mainRipples.value = mainRipples.value.filter((item) => item.id !== id)
+}
+
+const handleButtonRipple = (event) => {
+  if (isReducedMotion()) return
+  const btnEl = event.currentTarget
+  if (!btnEl) return
+  const rect = btnEl.getBoundingClientRect()
+  const size = Math.max(rect.width, rect.height) * 1.4
+  const id = ++rippleSeed
+  buttonRipples.value.push({
+    id,
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top,
+    size
+  })
+  if (buttonRipples.value.length > 6) {
+    buttonRipples.value.shift()
+  }
+  waterRippleRef.value?.triggerDrop(0.86, 0.5, 4.4, 0.72)
+}
+
+const removeButtonRipple = (id) => {
+  buttonRipples.value = buttonRipples.value.filter((item) => item.id !== id)
+}
 
 const activeBackgroundUrl = computed(() => {
   if (loginBackgroundUrl.value) return loginBackgroundUrl.value
@@ -204,6 +295,7 @@ const activeBackgroundUrl = computed(() => {
 
 const handleBackgroundLoad = () => {
   backgroundLoaded.value = true
+  backgroundVersion.value += 1
 }
 
 const handleBackgroundError = () => {
@@ -252,6 +344,12 @@ const loadLoginBackground = async () => {
 onMounted(() => {
   loadLoginBackground()
   brandingStore.loadBranding()
+  nextTick(() => {
+    const imgEl = bgImageRef.value
+    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0 && !backgroundLoaded.value) {
+      handleBackgroundLoad()
+    }
+  })
 })
 
 const captchaRequiredLength = ref(6)
@@ -409,6 +507,7 @@ const checkInit = async () => {
 
 .na-auth-bg-scrim {
   position: absolute;
+  z-index: 2;
   inset: 0;
   background: linear-gradient(rgb(9 9 11 / 10%), rgb(9 9 11 / 24%));
   pointer-events: none;
@@ -416,7 +515,7 @@ const checkInit = async () => {
 
 .na-auth-brand {
   position: absolute;
-  z-index: 2;
+  z-index: 3;
   top: 28px;
   left: 32px;
   display: flex;
@@ -432,6 +531,8 @@ const checkInit = async () => {
 .na-auth-brand-image { width: 32px; height: 32px; border-radius: 8px; object-fit: contain; }
 
 .na-auth-main {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -443,8 +544,46 @@ const checkInit = async () => {
   background: var(--na-background);
 }
 
+.na-main-ripple-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.na-surface-ripple {
+  position: absolute;
+  width: 240px;
+  height: 240px;
+  border: 1.5px solid color-mix(in srgb, var(--na-primary) 42%, transparent);
+  border-radius: 999px;
+  box-shadow:
+    0 0 0 12px color-mix(in srgb, var(--na-primary) 10%, transparent),
+    inset 0 0 18px color-mix(in srgb, var(--na-primary) 14%, transparent);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.12);
+  animation: auth-surface-ripple 920ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes auth-surface-ripple {
+  0% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(0.12);
+  }
+  65% {
+    opacity: 0.28;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.25);
+  }
+}
+
 .na-auth-panel-shell {
   position: relative;
+  z-index: 1;
   width: min(100%, 420px);
   border-radius: 22px;
   isolation: isolate;
@@ -610,7 +749,52 @@ const checkInit = async () => {
 }
 .na-captcha img { width: 100%; height: 100%; object-fit: cover; }
 .na-submit-item { margin-top: 6px; margin-bottom: 0 !important; }
-.na-login-button { width: 100%; min-height: 44px; }
+.na-login-button {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  min-height: 44px;
+}
+
+.na-btn-ripple-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.na-btn-ripple {
+  position: absolute;
+  border-radius: 999px;
+  background: radial-gradient(
+    circle,
+    rgb(255 255 255 / 44%) 0%,
+    rgb(255 255 255 / 22%) 46%,
+    rgb(255 255 255 / 0%) 72%
+  );
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.08);
+  animation: auth-btn-ripple 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.na-btn-label {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes auth-btn-ripple {
+  0% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(0.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.18);
+  }
+}
 
 @media (max-width: 800px) {
   .na-auth-page {
@@ -641,7 +825,9 @@ const checkInit = async () => {
 @media (prefers-reduced-motion: reduce) {
   .na-auth-panel-aura::before,
   .na-auth-panel::before,
-  .na-auth-panel::after {
+  .na-auth-panel::after,
+  .na-surface-ripple,
+  .na-btn-ripple {
     animation: none !important;
   }
 }

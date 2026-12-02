@@ -40,6 +40,7 @@
   "/src/view/layout/setting/modules/general/index.vue": "GeneralSettings",
   "/src/view/layout/setting/modules/layout/index.vue": "LayoutSettings",
   "/src/view/layout/tabs/index.vue": "HistoryComponent",
+  "/src/view/login/components/WaterRippleCanvas.vue": "WaterRippleCanvas",
   "/src/view/login/index.vue": "Login",
   "/src/view/person/person.vue": "Person",
   "/src/view/routerHolder.vue": "RouterHolder",
