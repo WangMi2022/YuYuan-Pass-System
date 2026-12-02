@@ -71,9 +71,9 @@ void main() {
   vec2 refractVec = vec2(normal.x / max(uAspect, 0.55), normal.y) * uRefractStrength;
 
   // Subtle chromatic dispersion across water wave slopes
-  vec2 uvR = clamp(coverUv + refractVec * 1.08, vec2(0.001), vec2(0.999));
+  vec2 uvR = clamp(coverUv + refractVec * 1.04, vec2(0.001), vec2(0.999));
   vec2 uvG = clamp(coverUv + refractVec, vec2(0.001), vec2(0.999));
-  vec2 uvB = clamp(coverUv + refractVec * 0.92, vec2(0.001), vec2(0.999));
+  vec2 uvB = clamp(coverUv + refractVec * 0.96, vec2(0.001), vec2(0.999));
 
   vec3 color = vec3(
     texture2D(uImage, uvR).r,
@@ -81,9 +81,9 @@ void main() {
     texture2D(uImage, uvB).b
   );
 
-  float activity = smoothstep(0.012, 0.16, energy);
+  float activity = smoothstep(0.012, 0.18, energy);
   if (activity > 0.001) {
-    vec3 N = normalize(vec3(normal * 2.5, 1.0));
+    vec3 N = normalize(vec3(normal * 1.45, 1.0));
     vec3 V = vec3(0.0, 0.0, 1.0);
 
     // Primary top-left skylight + secondary soft rim highlight
@@ -92,17 +92,17 @@ void main() {
     vec3 H1 = normalize(L1 + V);
     vec3 H2 = normalize(L2 + V);
 
-    float spec1 = pow(max(dot(N, H1), 0.0), 46.0) * activity;
-    float spec2 = pow(max(dot(N, H2), 0.0), 26.0) * activity;
+    float spec1 = pow(max(dot(N, H1), 0.0), 52.0) * activity;
+    float spec2 = pow(max(dot(N, H2), 0.0), 30.0) * activity;
     float slopeLight = clamp(dot(normal, vec2(-0.62, -0.78)), -1.0, 1.0) * activity;
     float caustic = max(0.0, height) * activity;
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.2) * activity;
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.4) * activity;
 
-    color += vec3(0.94, 0.98, 1.0) * spec1 * 0.56;
-    color += mix(vec3(0.76, 0.92, 1.0), uAccentColor, 0.30) * spec2 * 0.24;
-    color += vec3(0.88, 0.95, 1.0) * max(slopeLight, 0.0) * 0.09;
-    color -= vec3(0.04, 0.07, 0.11) * max(-slopeLight, 0.0) * 0.12;
-    color += vec3(0.85, 0.95, 1.0) * (caustic * 0.07 + fresnel * 0.14);
+    color += vec3(0.94, 0.98, 1.0) * spec1 * 0.34;
+    color += mix(vec3(0.76, 0.92, 1.0), uAccentColor, 0.28) * spec2 * 0.14;
+    color += vec3(0.88, 0.95, 1.0) * max(slopeLight, 0.0) * 0.055;
+    color -= vec3(0.04, 0.07, 0.11) * max(-slopeLight, 0.0) * 0.07;
+    color += vec3(0.85, 0.95, 1.0) * (caustic * 0.04 + fresnel * 0.08);
   }
 
   gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
@@ -454,7 +454,7 @@ const renderWebGLFrame = (uploadRipples = true) => {
   gl.uniform2f(uniforms.uCoverScale, cover.scaleX, cover.scaleY)
   gl.uniform2f(uniforms.uCoverOffset, cover.offsetX, cover.offsetY)
   gl.uniform1f(uniforms.uAspect, aspect)
-  gl.uniform1f(uniforms.uRefractStrength, 0.028)
+  gl.uniform1f(uniforms.uRefractStrength, 0.011)
   gl.uniform3f(uniforms.uAccentColor, accentRgb[0], accentRgb[1], accentRgb[2])
 
   gl.activeTexture(gl.TEXTURE0)
@@ -465,16 +465,16 @@ const renderWebGLFrame = (uploadRipples = true) => {
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 }
 
-const spawnFallbackRing = (u, v, strength = 0.85) => {
+const spawnFallbackRing = (u, v, strength = 0.45) => {
   if (!cssWidth || !cssHeight) return
-  const baseRadius = Math.min(cssWidth, cssHeight) * (0.22 + strength * 0.14)
+  const baseRadius = Math.min(cssWidth, cssHeight) * (0.14 + strength * 0.12)
   fallbackRings.push({
     x: u * cssWidth,
     y: v * cssHeight,
-    radius: 6,
-    maxRadius: Math.max(96, Math.min(baseRadius, 280)),
-    speed: 115 + strength * 55,
-    alpha: Math.min(0.55, 0.25 + strength * 0.28)
+    radius: 5,
+    maxRadius: Math.max(72, Math.min(baseRadius, 180)),
+    speed: 90 + strength * 45,
+    alpha: Math.min(0.36, 0.14 + strength * 0.22)
   })
   if (fallbackRings.length > 24) {
     fallbackRings.shift()
@@ -497,16 +497,16 @@ const renderFallback2DFrame = (dtSec) => {
     // Primary luminous water crest
     ctx2d.beginPath()
     ctx2d.arc(ring.x, ring.y, ring.radius, 0, Math.PI * 2)
-    ctx2d.strokeStyle = `rgba(255, 255, 255, ${(fade * 0.85).toFixed(3)})`
-    ctx2d.lineWidth = Math.max(1, 2.4 * (1 - progress * 0.55))
+    ctx2d.strokeStyle = `rgba(255, 255, 255, ${(fade * 0.78).toFixed(3)})`
+    ctx2d.lineWidth = Math.max(0.8, 1.6 * (1 - progress * 0.55))
     ctx2d.stroke()
 
     // Secondary trailing harmonic ring
-    if (ring.radius > 16) {
+    if (ring.radius > 14) {
       ctx2d.beginPath()
       ctx2d.arc(ring.x, ring.y, ring.radius * 0.72, 0, Math.PI * 2)
-      ctx2d.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${(fade * 0.55).toFixed(3)})`
-      ctx2d.lineWidth = Math.max(0.8, 1.5 * (1 - progress * 0.5))
+      ctx2d.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${(fade * 0.45).toFixed(3)})`
+      ctx2d.lineWidth = Math.max(0.6, 1.1 * (1 - progress * 0.5))
       ctx2d.stroke()
     }
 
@@ -516,7 +516,7 @@ const renderFallback2DFrame = (dtSec) => {
   fallbackRings = nextRings
 }
 
-const triggerDrop = (u, v, radius = 4.6, strength = 0.82) => {
+const triggerDrop = (u, v, radius = 3.6, strength = 0.4) => {
   if (prefersReducedMotion) return
   if (renderMode === 'webgl' && engine) {
     engine.disturb(u, v, radius, strength)
@@ -526,7 +526,7 @@ const triggerDrop = (u, v, radius = 4.6, strength = 0.82) => {
 }
 
 const scheduleNextAmbientDrop = (now) => {
-  nextAmbientAt = now + 2400 + Math.random() * 1900
+  nextAmbientAt = now + 3000 + Math.random() * 2200
 }
 
 const spawnAmbientDrop = () => {
@@ -536,8 +536,8 @@ const spawnAmbientDrop = () => {
   if (u < 0.34 && v < 0.24) {
     v = 0.32 + Math.random() * 0.52
   }
-  const radius = 3.8 + Math.random() * 1.5
-  const strength = 0.54 + Math.random() * 0.22
+  const radius = 3.0 + Math.random() * 1.0
+  const strength = 0.26 + Math.random() * 0.12
   triggerDrop(u, v, radius, strength)
 }
 
@@ -547,11 +547,11 @@ const scheduleInitialDrop = () => {
   initialDropTimerId = window.setTimeout(() => {
     initialDropTimerId = 0
     if (prefersReducedMotion || !isVisible || isTabHidden) return
-    triggerDrop(0.52, 0.48, 5.2, 0.86)
+    triggerDrop(0.52, 0.48, 3.8, 0.42)
     const echoId = window.setTimeout(() => {
       reboundTimerIds = reboundTimerIds.filter((id) => id !== echoId)
       if (!prefersReducedMotion && isVisible && !isTabHidden) {
-        triggerDrop(0.36, 0.62, 4.0, 0.56)
+        triggerDrop(0.36, 0.62, 3.0, 0.26)
       }
     }, 520)
     reboundTimerIds.push(echoId)
@@ -577,12 +577,12 @@ const handlePointerMove = (event) => {
   const now = performance.now()
   if (renderMode === 'webgl' && engine) {
     if (lastPointerU !== null && lastPointerV !== null && now - lastMoveTime < 140) {
-      engine.disturbLine(lastPointerU, lastPointerV, coords.u, coords.v, 3.2, 0.28)
+      engine.disturbLine(lastPointerU, lastPointerV, coords.u, coords.v, 2.6, 0.13)
     } else {
-      engine.disturb(coords.u, coords.v, 3.4, 0.32)
+      engine.disturb(coords.u, coords.v, 2.8, 0.16)
     }
-  } else if (renderMode === '2d' && now - lastMoveTime > 95) {
-    spawnFallbackRing(coords.u, coords.v, 0.42)
+  } else if (renderMode === '2d' && now - lastMoveTime > 120) {
+    spawnFallbackRing(coords.u, coords.v, 0.24)
   }
 
   lastPointerU = coords.u
@@ -595,13 +595,13 @@ const handlePointerDown = (event) => {
   const coords = getNormalizedCoords(event)
   if (!coords) return
 
-  triggerDrop(coords.u, coords.v, 5.6, 1.08)
+  triggerDrop(coords.u, coords.v, 4.2, 0.48)
 
   // Subtle secondary droplet rebound for physical water feel
   const timerId = window.setTimeout(() => {
     reboundTimerIds = reboundTimerIds.filter((id) => id !== timerId)
     if (!prefersReducedMotion && isVisible && !isTabHidden) {
-      triggerDrop(coords.u, coords.v, 2.8, 0.36)
+      triggerDrop(coords.u, coords.v, 2.2, 0.16)
     }
   }, 115)
   reboundTimerIds.push(timerId)

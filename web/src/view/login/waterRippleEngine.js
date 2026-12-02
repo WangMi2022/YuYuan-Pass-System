@@ -5,7 +5,7 @@
  */
 
 const EDGE_SPONGE_CELLS = 5
-const DEFAULT_DAMPING = 0.986
+const DEFAULT_DAMPING = 0.98
 const CALM_THRESHOLD = 0.00018
 
 const clamp = (value, min, max) => (value < min ? min : value > max ? max : value)
@@ -223,10 +223,10 @@ export function createWaterRippleEngine({
         const dy = (curr[idx + simW] - curr[idx - simW]) * 0.5
         const h = curr[idx]
 
-        const nx = clamp(dx * 1.55, -1, 1)
-        const ny = clamp(dy * 1.55, -1, 1)
-        const nh = clamp(h * 0.85, -1, 1)
-        const slopeMag = clamp(Math.hypot(dx, dy) * 2.6, 0, 1)
+        const nx = clamp(dx * 1.2, -1, 1)
+        const ny = clamp(dy * 1.2, -1, 1)
+        const nh = clamp(h * 0.75, -1, 1)
+        const slopeMag = clamp(Math.hypot(dx, dy) * 2.1, 0, 1)
 
         out[p] = clamp(Math.round(128 + nx * 127), 0, 255)
         out[p + 1] = clamp(Math.round(128 + ny * 127), 0, 255)

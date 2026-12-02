@@ -280,7 +280,7 @@ const handleButtonRipple = (event) => {
   if (buttonRipples.value.length > 6) {
     buttonRipples.value.shift()
   }
-  waterRippleRef.value?.triggerDrop(0.86, 0.5, 4.4, 0.72)
+  waterRippleRef.value?.triggerDrop(0.86, 0.5, 3.4, 0.34)
 }
 
 const removeButtonRipple = (id) => {
@@ -554,30 +554,30 @@ const checkInit = async () => {
 
 .na-surface-ripple {
   position: absolute;
-  width: 240px;
-  height: 240px;
-  border: 1.5px solid color-mix(in srgb, var(--na-primary) 42%, transparent);
+  width: 176px;
+  height: 176px;
+  border: 1px solid color-mix(in srgb, var(--na-primary) 32%, transparent);
   border-radius: 999px;
   box-shadow:
-    0 0 0 12px color-mix(in srgb, var(--na-primary) 10%, transparent),
-    inset 0 0 18px color-mix(in srgb, var(--na-primary) 14%, transparent);
+    0 0 0 8px color-mix(in srgb, var(--na-primary) 7%, transparent),
+    inset 0 0 12px color-mix(in srgb, var(--na-primary) 10%, transparent);
   opacity: 0;
-  transform: translate(-50%, -50%) scale(0.12);
-  animation: auth-surface-ripple 920ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  transform: translate(-50%, -50%) scale(0.16);
+  animation: auth-surface-ripple 820ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
 
 @keyframes auth-surface-ripple {
   0% {
-    opacity: 0.72;
-    transform: translate(-50%, -50%) scale(0.12);
+    opacity: 0.48;
+    transform: translate(-50%, -50%) scale(0.16);
   }
   65% {
-    opacity: 0.28;
+    opacity: 0.2;
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(1.25);
+    transform: translate(-50%, -50%) scale(1.12);
   }
 }
 
