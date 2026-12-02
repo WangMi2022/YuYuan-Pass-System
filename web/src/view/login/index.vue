@@ -343,7 +343,8 @@ const submitForm = () => {
       ElMessage({
         type: 'error',
         message: '请正确填写登录信息',
-        showClose: true
+        showClose: true,
+        grouping: true
       })
       return false
     }

@@ -366,7 +366,7 @@ html.bento :is(.el-dialog, .el-drawer, .el-message-box) {
   box-shadow: var(--na-shadow-md);
 }
 
-html.bento :is(.el-popper.is-light, .el-dropdown__popper, .el-select__popper, .el-picker__popper, .el-message, .el-notification, .contextmenu) {
+html.bento :is(.el-popper.is-light, .el-dropdown__popper, .el-select__popper, .el-picker__popper, .contextmenu) {
   border-color: var(--na-border);
   background: var(--na-popover);
   box-shadow: var(--na-shadow-md);

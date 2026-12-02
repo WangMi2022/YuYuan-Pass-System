@@ -1009,22 +1009,209 @@ html.dark .el-dropdown__popper.na-user-dropdown-popper {
 }
 
 .el-message {
-  min-width: 320px;
-  padding: 10px 18px;
-  border: 1px solid color-mix(in srgb, var(--na-border) 80%, transparent);
-  border-radius: 12px;
-  background: var(--na-popover);
-  backdrop-filter: blur(14px);
-  box-shadow: 0 14px 34px -4px rgb(15 14 23 / 14%);
-  font-weight: 550;
+  --msg-tone: var(--na-info);
+  --msg-soft: var(--na-info-soft);
+  --el-message-padding: 10px 14px 10px 12px;
+  --el-message-border-color: color-mix(in srgb, var(--msg-tone) 26%, var(--na-border));
+  --el-message-bg-color: color-mix(in srgb, var(--msg-tone) 6%, var(--na-glass-bg));
+  --el-message-text-color: var(--na-foreground);
+
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  min-width: 0;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 10px 14px 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--msg-tone) 26%, var(--na-border));
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--msg-tone) 6%, var(--na-glass-bg));
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow:
+    0 14px 32px -8px rgb(15 23 42 / 14%),
+    0 4px 12px -4px color-mix(in srgb, var(--msg-tone) 18%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 72%);
+  font-weight: 560;
+}
+
+.el-message--success {
+  --msg-tone: var(--na-success);
+  --msg-soft: var(--na-success-soft);
+}
+
+.el-message--warning {
+  --msg-tone: var(--na-warning);
+  --msg-soft: var(--na-warning-soft);
+}
+
+.el-message--error {
+  --msg-tone: var(--na-danger);
+  --msg-soft: var(--na-danger-soft);
+}
+
+.el-message--info {
+  --msg-tone: var(--na-info);
+  --msg-soft: var(--na-info-soft);
+}
+
+.el-message--primary {
+  --msg-tone: var(--na-primary);
+  --msg-soft: var(--na-primary-soft);
+}
+
+html.dark .el-message {
+  background: color-mix(in srgb, var(--msg-tone) 10%, var(--na-glass-bg));
+  border-color: color-mix(in srgb, var(--msg-tone) 34%, var(--na-border));
+  box-shadow:
+    0 18px 40px -8px rgb(0 0 0 / 58%),
+    0 4px 14px -4px color-mix(in srgb, var(--msg-tone) 24%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 8%);
+}
+
+.el-message .el-message__icon {
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  margin-right: 0;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--msg-soft);
+  color: var(--msg-tone);
+  font-size: 15px;
+}
+
+.el-message .el-message__content,
+.el-message.is-closable .el-message__content {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-right: 0;
+  color: var(--na-foreground);
+  font-size: 13.5px;
+  font-weight: 560;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.el-message .el-message__closeBtn {
+  position: static;
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  margin-left: 4px;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--na-muted-foreground);
+  font-size: 13px;
+  transform: none;
+  transition: background-color 140ms ease, color 140ms ease;
+
+  &:hover {
+    background: color-mix(in srgb, var(--na-foreground) 8%, transparent);
+    color: var(--na-foreground);
+  }
+}
+
+.el-message .el-message__badge {
+  background: var(--msg-tone);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 650;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--msg-tone) 36%, transparent);
+}
+
+.el-message-fade-enter-active,
+.el-message-fade-leave-active {
+  transition:
+    opacity 220ms var(--na-ease-out),
+    transform 240ms var(--na-ease-out),
+    top 220ms var(--na-ease-out) !important;
+}
+
+.el-message-fade-enter-from,
+.el-message-fade-leave-to {
+  opacity: 0;
+  transform: translate(-50%, -14px) scale(0.96) !important;
 }
 
 .el-notification {
-  border: 1px solid color-mix(in srgb, var(--na-border) 80%, transparent);
-  border-radius: 14px;
-  background: var(--na-popover);
-  backdrop-filter: blur(14px);
-  box-shadow: 0 16px 36px -4px rgb(15 14 23 / 16%);
+  --notif-tone: var(--na-primary);
+  --notif-soft: var(--na-primary-soft);
+
+  padding: 15px 18px;
+  border: 1px solid color-mix(in srgb, var(--na-border) 88%, transparent);
+  border-radius: 15px;
+  background: var(--na-glass-bg);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow:
+    0 18px 42px -10px rgb(15 23 42 / 16%),
+    inset 0 1px 0 rgb(255 255 255 / 70%);
+}
+
+html.dark .el-notification {
+  box-shadow:
+    0 20px 48px -10px rgb(0 0 0 / 62%),
+    inset 0 1px 0 rgb(255 255 255 / 8%);
+}
+
+.el-notification .el-notification__icon {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 9px;
+  font-size: 17px;
+
+  &.el-notification--success {
+    background: var(--na-success-soft);
+    color: var(--na-success);
+  }
+  &.el-notification--warning {
+    background: var(--na-warning-soft);
+    color: var(--na-warning);
+  }
+  &.el-notification--error {
+    background: var(--na-danger-soft);
+    color: var(--na-danger);
+  }
+  &.el-notification--info {
+    background: var(--na-info-soft);
+    color: var(--na-info);
+  }
+}
+
+.el-notification .el-notification__title {
+  color: var(--na-foreground);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.el-notification .el-notification__content {
+  margin-top: 4px;
+  color: var(--na-muted-foreground);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.el-notification .el-notification__closeBtn {
+  top: 14px;
+  right: 14px;
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--na-muted-foreground);
+  transition: background-color 140ms ease, color 140ms ease;
+
+  &:hover {
+    background: var(--na-muted);
+    color: var(--na-foreground);
+  }
 }
 
 .el-tooltip__popper.is-dark {
