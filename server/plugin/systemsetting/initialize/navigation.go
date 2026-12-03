@@ -2,6 +2,7 @@ package initialize
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"github.com/WangMi2022/mit-assets-admin/server/global"
@@ -24,15 +25,6 @@ type navigationItem struct {
 	title string
 	icon  string
 	sort  int
-}
-
-type systemNavigationGroup struct {
-	name  string
-	path  string
-	title string
-	icon  string
-	sort  int
-	menus []navigationItem
 }
 
 // syncBusinessNavigation 将已有菜单迁移为二开业务信息架构。
@@ -219,52 +211,28 @@ func syncBusinessNavigation(ctx context.Context) error {
 
 		var systemParent system.SysBaseMenu
 		if err := tx.Where("name = ?", "superAdmin").First(&systemParent).Error; err == nil {
-			systemGroups := []systemNavigationGroup{
-				{
-					name: systemDataMenuName, path: systemDataMenuName, title: "基础数据", icon: "collection-tag", sort: 1,
-					menus: []navigationItem{
-						{name: "dictionary", title: "数据字典", icon: "notebook", sort: 1},
-						{name: "sysParams", title: "系统参数", icon: "compass", sort: 2},
-					},
-				},
-				{
-					name: systemConfigurationMenuName, path: systemConfigurationMenuName, title: "平台设置", icon: "setting", sort: 2,
-					menus: []navigationItem{
-						{name: "systemSettings", title: "品牌外观", icon: "picture", sort: 1},
-						{name: "system", title: "基础设置", icon: "operation", sort: 2},
-					},
-				},
-				{
-					name: systemIntegrationMenuName, path: systemIntegrationMenuName, title: "开放与运维", icon: "connection", sort: 3,
-					menus: []navigationItem{
-						{name: "apiToken", title: "接口令牌", icon: "key", sort: 1},
-						{name: "sysVersion", title: "配置版本", icon: "server", sort: 2},
-					},
-				},
-				{
-					name: systemIntelligenceMenuName, path: systemIntelligenceMenuName, title: "智能服务", icon: "cpu", sort: 4,
-					menus: []navigationItem{
-						{name: "aiOperations", title: "智能能力配置", icon: "cpu", sort: 1},
-					},
-				},
+			// 系统管理不再保留“基础数据/平台设置/开放与运维/智能服务”中间分组，
+			// 原三级页面直接作为系统管理的二级菜单呈现。
+			systemMenus := []navigationItem{
+				{name: "dictionary", title: "数据字典", icon: "notebook", sort: 1},
+				{name: "sysParams", title: "系统参数", icon: "compass", sort: 2},
+				{name: "systemSettings", title: "品牌外观", icon: "picture", sort: 3},
+				{name: "system", title: "运行配置", icon: "operation", sort: 4},
+				{name: "apiToken", title: "接口令牌", icon: "key", sort: 5},
+				{name: "sysVersion", title: "配置版本", icon: "server", sort: 6},
+				{name: "aiOperations", title: "智能能力配置", icon: "cpu", sort: 7},
 			}
-			parentItems := make([]navigationItem, 0, len(systemGroups))
-			for _, group := range systemGroups {
-				groupMenu, err := upsertSystemNavigationGroup(tx, systemParent.ID, group)
-				if err != nil {
+			for _, item := range systemMenus {
+				if err := updateChildMenu(tx, systemParent.ID, item); err != nil {
 					return err
 				}
-				for _, item := range group.menus {
-					if err := updateSystemNavigationMenu(tx, groupMenu.ID, item); err != nil {
-						return err
-					}
-				}
-				if err := migrateAuthoritiesForParent(tx, groupMenu.ID, group.menus); err != nil {
-					return err
-				}
-				parentItems = append(parentItems, navigationItem{name: group.name})
 			}
-			if err := migrateAuthoritiesForParent(tx, systemParent.ID, parentItems); err != nil {
+			if err := migrateAuthoritiesForParent(tx, systemParent.ID, systemMenus); err != nil {
+				return err
+			}
+			if err := removeSystemNavigationGroups(tx, systemParent.ID, []string{
+				systemDataMenuName, systemConfigurationMenuName, systemIntegrationMenuName, systemIntelligenceMenuName,
+			}); err != nil {
 				return err
 			}
 		}
@@ -307,30 +275,32 @@ func updateChildMenu(tx *gorm.DB, parentID uint, item navigationItem) error {
 	}).Error
 }
 
-func upsertSystemNavigationGroup(tx *gorm.DB, systemParentID uint, group systemNavigationGroup) (system.SysBaseMenu, error) {
-	menu := system.SysBaseMenu{
-		ParentId: systemParentID, MenuLevel: 1, Path: group.path, Name: group.name, Hidden: false,
-		Component: "view/routerHolder.vue", Sort: group.sort,
-		Meta: system.Meta{Title: group.title, Icon: group.icon},
+// removeSystemNavigationGroups 删除历史版本的系统管理中间分组菜单。
+// 先把仍挂在分组下的子菜单上提到系统管理，再清理分组自身及其角色授权，
+// 保证升级后侧栏不再出现三级嵌套。该过程幂等，可重复执行。
+func removeSystemNavigationGroups(tx *gorm.DB, systemParentID uint, groupNames []string) error {
+	for _, name := range groupNames {
+		var group system.SysBaseMenu
+		if err := tx.Where("name = ?", name).First(&group).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue
+			}
+			return err
+		}
+		if err := tx.Model(&system.SysBaseMenu{}).
+			Where("parent_id = ?", group.ID).
+			Updates(map[string]any{"parent_id": systemParentID, "menu_level": 1}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("sys_base_menu_id = ?", strconv.Itoa(int(group.ID))).
+			Delete(&system.SysAuthorityMenu{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Delete(&system.SysBaseMenu{}, group.ID).Error; err != nil {
+			return err
+		}
 	}
-	if err := tx.Where("name = ?", group.name).FirstOrCreate(&menu).Error; err != nil {
-		return system.SysBaseMenu{}, err
-	}
-	if err := tx.Model(&system.SysBaseMenu{}).Where("name = ?", group.name).Updates(map[string]any{
-		"parent_id": systemParentID, "menu_level": 1, "path": group.path,
-		"component": "view/routerHolder.vue", "hidden": false, "sort": group.sort,
-		"title": group.title, "icon": group.icon,
-	}).Error; err != nil {
-		return system.SysBaseMenu{}, err
-	}
-	return menu, nil
-}
-
-func updateSystemNavigationMenu(tx *gorm.DB, parentID uint, item navigationItem) error {
-	return tx.Model(&system.SysBaseMenu{}).Where("name = ?", item.name).Updates(map[string]any{
-		"parent_id": parentID, "menu_level": 2, "hidden": false,
-		"title": item.title, "icon": item.icon, "sort": item.sort,
-	}).Error
+	return nil
 }
 
 func migrateAuthoritiesForParent(tx *gorm.DB, parentID uint, items []navigationItem) error {

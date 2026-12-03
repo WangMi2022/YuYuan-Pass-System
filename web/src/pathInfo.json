@@ -78,6 +78,7 @@
   "/src/view/systemTools/pubPlug/pubPlug.vue": "PubPlug",
   "/src/view/systemTools/skills/index.vue": "Skills",
   "/src/view/systemTools/sysError/sysError.vue": "SysError",
+  "/src/view/systemTools/system/components/ConfigSection.vue": "ConfigSection",
   "/src/view/systemTools/system/system.vue": "Config",
   "/src/view/systemTools/version/version.vue": "SysVersion",
   "/src/view/workCalendar/index.vue": "WorkCalendar",
