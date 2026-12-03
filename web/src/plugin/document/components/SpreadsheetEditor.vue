@@ -43,6 +43,14 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { Bottom as Rows3, Delete as Trash2, Plus, Right as Columns3 } from '@element-plus/icons-vue'
+import {
+  columnLabel,
+  createBlankSheet,
+  MAXIMUM_COLUMNS as maximumColumns,
+  MAXIMUM_ROWS as maximumRows,
+  sheetPayload,
+  toEditableSheet
+} from '../utils/spreadsheet'
 
 const props = defineProps({
   modelValue: {
@@ -57,82 +65,11 @@ const props = defineProps({
 
 const emits = defineEmits(['update:modelValue', 'ready'])
 
-const minimumRows = 30
-const minimumColumns = 12
-const maximumRows = 200
-const maximumColumns = 50
 const sheets = ref([])
 const activeSheetIndex = ref(0)
 let lastEmittedPayload = ''
 
-const clone = (value) => JSON.parse(JSON.stringify(value ?? null))
-
-const createBlankSheet = (name = 'Sheet1') => ({
-  id: crypto.randomUUID(),
-  name,
-  rowCount: minimumRows,
-  columnCount: minimumColumns,
-  values: [],
-  source: { name, rows: { len: 100 }, cols: { len: 26 }, merges: [], styles: [], validations: [], freeze: 'A1' }
-})
-
-const countUsedColumns = (rows = {}) => Object.entries(rows).reduce((maximum, [rowKey, row]) => {
-  if (rowKey === 'len' || !row?.cells) return maximum
-  const rowMaximum = Object.keys(row.cells).reduce((value, columnKey) => Math.max(value, Number(columnKey) + 1 || 0), 0)
-  return Math.max(maximum, rowMaximum)
-}, 0)
-
-const toEditableSheet = (source, index) => {
-  const rows = source?.rows && typeof source.rows === 'object' ? source.rows : {}
-  const usedRows = Object.keys(rows).reduce((maximum, rowKey) => rowKey === 'len' ? maximum : Math.max(maximum, Number(rowKey) + 1 || 0), 0)
-  const rowCount = Math.min(maximumRows, Math.max(minimumRows, usedRows))
-  const columnCount = Math.min(maximumColumns, Math.max(minimumColumns, countUsedColumns(rows)))
-  const values = Array.from({ length: rowCount }, (_, rowIndex) => (
-    Array.from({ length: columnCount }, (_, columnIndex) => {
-      const value = rows?.[rowIndex]?.cells?.[columnIndex]?.text
-      return value == null ? '' : String(value)
-    })
-  ))
-  return {
-    id: crypto.randomUUID(),
-    name: String(source?.name || `Sheet${index + 1}`),
-    rowCount,
-    columnCount,
-    values,
-    source: clone(source || createBlankSheet().source)
-  }
-}
-
 const activeSheet = computed(() => sheets.value[Number(activeSheetIndex.value)] || sheets.value[0])
-
-const sheetPayload = (sheet) => {
-  const source = clone(sheet.source || {})
-  const originalRows = source.rows && typeof source.rows === 'object' ? source.rows : {}
-  const rows = { len: Math.max(100, sheet.rowCount) }
-  for (let rowIndex = 0; rowIndex < sheet.rowCount; rowIndex += 1) {
-    const originalRow = originalRows[rowIndex] && typeof originalRows[rowIndex] === 'object' ? clone(originalRows[rowIndex]) : {}
-    const originalCells = originalRow.cells && typeof originalRow.cells === 'object' ? originalRow.cells : {}
-    const cells = {}
-    for (let columnIndex = 0; columnIndex < sheet.columnCount; columnIndex += 1) {
-      const text = String(sheet.values[rowIndex]?.[columnIndex] ?? '')
-      const originalCell = originalCells[columnIndex] && typeof originalCells[columnIndex] === 'object' ? clone(originalCells[columnIndex]) : {}
-      if (text !== '' || Object.keys(originalCell).length > 0) cells[columnIndex] = { ...originalCell, text }
-    }
-    if (Object.keys(cells).length > 0 || Object.keys(originalRow).some((key) => key !== 'cells')) {
-      rows[rowIndex] = { ...originalRow, cells }
-    }
-  }
-  return {
-    ...source,
-    name: sheet.name,
-    rows,
-    cols: { ...(source.cols || {}), len: Math.max(26, sheet.columnCount) },
-    merges: Array.isArray(source.merges) ? source.merges : [],
-    styles: Array.isArray(source.styles) ? source.styles : [],
-    validations: Array.isArray(source.validations) ? source.validations : [],
-    freeze: source.freeze || 'A1'
-  }
-}
 
 const emitChange = () => {
   const payload = sheets.value.map(sheetPayload)
@@ -187,17 +124,6 @@ const removeSheet = () => {
   emitChange()
 }
 
-const columnLabel = (index) => {
-  let value = index + 1
-  let label = ''
-  while (value > 0) {
-    value -= 1
-    label = String.fromCharCode(65 + (value % 26)) + label
-    value = Math.floor(value / 26)
-  }
-  return label
-}
-
 const emitReady = () => emits('ready', { sheetCount: sheets.value.length })
 
 watch(() => props.modelValue, syncFromProps, { deep: false, immediate: true })
@@ -207,6 +133,8 @@ onMounted(emitReady)
 <style scoped lang="scss">
 .spreadsheet-editor-shell {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   border: 1px solid var(--el-border-color-light);
   border-radius: 8px;

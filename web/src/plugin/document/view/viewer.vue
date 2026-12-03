@@ -1490,6 +1490,8 @@ onBeforeUnmount(() => {
 }
 
 .preview-stage {
+  min-width: 0;
+  max-width: 100%;
   min-height: 620px;
   overflow: hidden;
   border: 1px solid var(--el-border-color-light);
@@ -1498,6 +1500,8 @@ onBeforeUnmount(() => {
 }
 
 .source-spreadsheet-preview {
+  min-width: 0;
+  max-width: 100%;
   min-height: 620px;
   background: #fff;
 }
