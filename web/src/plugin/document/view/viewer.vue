@@ -281,19 +281,36 @@
       v-model="excelEditorVisible"
       append-to-body
       destroy-on-close
+      :show-close="false"
       class="excel-editor-dialog"
       width="min(96vw, 1480px)"
-      top="4vh"
+      top="3vh"
       :close-on-click-modal="false"
     >
       <template #header>
         <div class="excel-dialog-header">
-          <div>
-            <p class="eyebrow">EXCEL EDITOR</p>
-            <h3>{{ current.originalName || '编辑表格' }}</h3>
-            <span>在独立编辑框中修改表格，保存后写入系统在线版本。</span>
+          <div class="excel-dialog-brand">
+            <span class="excel-dialog-badge" aria-hidden="true">
+              <el-icon><Document /></el-icon>
+            </span>
+            <div class="excel-dialog-copy">
+              <h3>{{ current.originalName || '编辑表格' }}</h3>
+              <span>在线工作簿编辑 · 保存仅写入系统在线版本，不修改原始文件</span>
+            </div>
           </div>
-          <el-button :icon="Refresh" :loading="excelLoading || previewLoading" @click="loadExcelFromOriginal(true)">从原文件重新解析</el-button>
+          <div class="excel-dialog-header-actions">
+            <el-button :icon="Refresh" :loading="excelLoading || previewLoading" @click="loadExcelFromOriginal(true)">从原文件重新解析</el-button>
+            <span class="excel-dialog-divider" aria-hidden="true" />
+            <button
+              type="button"
+              class="excel-dialog-close"
+              aria-label="关闭表格编辑框"
+              title="关闭"
+              @click="excelEditorVisible = false"
+            >
+              <el-icon><Close /></el-icon>
+            </button>
+          </div>
         </div>
       </template>
 
@@ -307,9 +324,9 @@
 
       <template #footer>
         <div class="excel-dialog-footer">
-          <span>提示：关闭编辑框不会覆盖原文件；只有点击“保存在线版本”才会写入系统在线内容。</span>
-          <div>
-            <el-button @click="excelEditorVisible = false">关闭</el-button>
+          <span>支持单击选中、双击或按回车编辑单元格，拖拽列头边线可调整列宽。</span>
+          <div class="excel-dialog-footer-actions">
+            <el-button @click="excelEditorVisible = false">取消</el-button>
             <el-button type="primary" :icon="Check" :loading="saving" @click="saveExcelAndClose">保存在线版本</el-button>
           </div>
         </div>
@@ -322,7 +339,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, Delete, Document, Download, Edit, Refresh, Search, UploadFilled } from '@element-plus/icons-vue'
+import { Check, Close, Delete, Document, Download, Edit, Refresh, Search, UploadFilled } from '@element-plus/icons-vue'
 import { deleteDocument, downloadDocumentFile, getDocumentDetail, getDocumentList, updateDocumentContent, uploadDocument } from '@/plugin/document/api/document'
 import { formatDateText } from '@/utils/format'
 import AppPageHeader from '@/components/page/AppPageHeader.vue'
@@ -1407,20 +1424,87 @@ onBeforeUnmount(() => {
 
 .excel-dialog-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
 }
 
+.excel-dialog-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.excel-dialog-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border: 1px solid rgb(22 163 74 / 20%);
+  border-radius: 10px;
+  background: rgb(22 163 74 / 10%);
+  color: #15803d;
+  font-size: 18px;
+}
+
+.excel-dialog-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .excel-dialog-header h3 {
   margin: 0;
+  overflow: hidden;
   color: var(--el-text-color-primary);
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.excel-dialog-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.excel-dialog-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--el-border-color-light);
+}
+
+.excel-dialog-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  font-size: 17px;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.excel-dialog-close:hover {
+  border-color: var(--el-border-color);
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-primary);
 }
 
 .excel-dialog-body {
-  min-height: 560px;
+  min-height: 540px;
 }
 
 .excel-dialog-footer {
@@ -1430,8 +1514,15 @@ onBeforeUnmount(() => {
   gap: 14px;
 }
 
+.excel-dialog-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
 :global(.excel-editor-dialog .el-dialog__body) {
-  padding: 0 20px 16px;
+  padding: 14px 20px 16px;
 }
 
 :global(.excel-editor-dialog .el-dialog__footer) {
@@ -1440,7 +1531,7 @@ onBeforeUnmount(() => {
 }
 
 :global(.excel-editor-dialog .el-dialog__header) {
-  padding: 18px 20px 14px;
+  padding: 14px 20px;
   border-bottom: 1px solid var(--el-border-color-light);
 }
 
