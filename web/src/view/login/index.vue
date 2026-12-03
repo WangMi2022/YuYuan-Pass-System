@@ -7,6 +7,15 @@
       class="na-auth-visual"
       :aria-label="`${brandingStore.systemName}登录背景`"
     >
+      <div class="na-auth-visual-base" aria-hidden="true">
+        <span class="base-glow base-glow--primary" />
+        <span class="base-glow base-glow--cyan" />
+        <span class="base-glow base-glow--violet" />
+        <span class="base-grid" />
+        <span class="base-orbit base-orbit--outer" />
+        <span class="base-orbit base-orbit--inner" />
+        <span class="base-horizon" />
+      </div>
       <img
         v-if="activeBackgroundUrl"
         ref="bgImageRef"
@@ -490,15 +499,142 @@ const checkInit = async () => {
   background-color: #0b0d13;
 }
 
+/* 背景图就绪前的品牌底图：深空渐变 + 主题色光晕 + 细网格与轨道线 */
+.na-auth-visual-base {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 90% at 18% 12%, rgb(109 93 251 / 20%), transparent 55%),
+    radial-gradient(110% 80% at 85% 88%, rgb(14 165 233 / 13%), transparent 58%),
+    linear-gradient(158deg, #101427 0%, #0c0f1d 46%, #0a0c16 100%);
+}
+
+.base-glow {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(72px);
+  opacity: 0.5;
+  will-change: transform;
+}
+
+.base-glow--primary {
+  top: -14%;
+  left: -10%;
+  width: 56%;
+  aspect-ratio: 1;
+  background: radial-gradient(circle, color-mix(in srgb, var(--na-primary) 52%, transparent), transparent 68%);
+  animation: auth-base-drift-a 16s ease-in-out infinite alternate;
+}
+
+.base-glow--cyan {
+  right: -16%;
+  bottom: -18%;
+  width: 62%;
+  aspect-ratio: 1;
+  background: radial-gradient(circle, rgb(56 189 248 / 30%), transparent 66%);
+  animation: auth-base-drift-b 20s ease-in-out infinite alternate;
+}
+
+.base-glow--violet {
+  top: 38%;
+  left: 34%;
+  width: 40%;
+  aspect-ratio: 1;
+  background: radial-gradient(circle, rgb(168 85 247 / 22%), transparent 64%);
+  animation: auth-base-drift-a 24s ease-in-out infinite alternate-reverse;
+}
+
+.base-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgb(148 163 184 / 7%) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(148 163 184 / 7%) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(90% 80% at 50% 42%, #000 30%, transparent 78%);
+  -webkit-mask-image: radial-gradient(90% 80% at 50% 42%, #000 30%, transparent 78%);
+}
+
+.base-orbit {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border: 1px solid rgb(148 163 184 / 14%);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.base-orbit--outer {
+  width: min(78%, 720px);
+  aspect-ratio: 1;
+  border-style: dashed;
+  animation: auth-base-spin 90s linear infinite;
+}
+
+.base-orbit--inner {
+  width: min(52%, 470px);
+  aspect-ratio: 1;
+  border-color: color-mix(in srgb, var(--na-primary) 26%, transparent);
+  box-shadow: 0 0 42px -18px color-mix(in srgb, var(--na-primary) 55%, transparent) inset;
+}
+
+.base-orbit--inner::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--na-primary) 82%, #fff);
+  box-shadow: 0 0 14px 2px color-mix(in srgb, var(--na-primary) 65%, transparent);
+}
+
+.base-orbit--inner {
+  animation: auth-base-spin 42s linear infinite reverse;
+}
+
+.base-horizon {
+  position: absolute;
+  inset: auto 0 0;
+  height: 34%;
+  background: linear-gradient(to top, rgb(8 10 18 / 78%), transparent);
+}
+
+@keyframes auth-base-drift-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(5%, 7%, 0) scale(1.12); }
+}
+
+@keyframes auth-base-drift-b {
+  from { transform: translate3d(0, 0, 0) scale(1.06); }
+  to { transform: translate3d(-6%, -5%, 0) scale(0.94); }
+}
+
+@keyframes auth-base-spin {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .base-glow,
+  .base-orbit {
+    animation: none;
+  }
+}
+
 .na-auth-bg-image {
   position: absolute;
   inset: 0;
+  z-index: 1;
   width: 100%;
   height: 100%;
   object-fit: cover;
   object-position: center;
   opacity: 0;
-  transition: opacity 260ms ease;
+  transition: opacity 420ms ease;
 
   &.is-loaded {
     opacity: 1;
