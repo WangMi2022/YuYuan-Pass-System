@@ -483,7 +483,7 @@ const checkInit = async () => {
 <style scoped lang="scss">
 .na-auth-page {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(440px, 34vw, 520px);
+  grid-template-columns: minmax(0, 1fr) clamp(500px, 38vw, 640px);
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -682,7 +682,7 @@ const checkInit = async () => {
   width: 100%;
   height: 100%;
   min-width: 0;
-  padding: 40px 36px;
+  padding: 48px 44px;
   border-left: 1px solid var(--na-border);
   background: var(--na-background);
 }
@@ -727,8 +727,8 @@ const checkInit = async () => {
 .na-auth-panel-shell {
   position: relative;
   z-index: 1;
-  width: min(100%, 420px);
-  border-radius: 22px;
+  width: min(100%, 500px);
+  border-radius: 24px;
   isolation: isolate;
 }
 
@@ -847,7 +847,7 @@ const checkInit = async () => {
 .na-auth-panel-inner {
   position: relative;
   z-index: 1;
-  padding: 34px 32px 28px;
+  padding: 44px 42px 38px;
   border-radius: 19.5px;
   background: var(--na-card);
 }
@@ -861,42 +861,44 @@ const checkInit = async () => {
   }
 }
 
-.na-auth-heading { margin-bottom: 28px; text-align: center; }
+.na-auth-heading { margin-bottom: 32px; text-align: center; }
 
 .na-auth-logo {
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
-  margin: 0 auto 16px;
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 18px;
   border: 1px solid var(--na-border);
-  border-radius: 14px;
+  border-radius: 15px;
   background: var(--na-card);
   box-shadow: var(--na-shadow-sm);
 }
 
-.na-auth-logo > img { width: 36px; height: 36px; object-fit: contain; }
-.na-auth-heading h1 { margin: 0; color: var(--na-foreground); font-size: 23px; font-weight: 680; letter-spacing: -.025em; }
+.na-auth-logo > img { width: 40px; height: 40px; object-fit: contain; }
+.na-auth-heading h1 { margin: 0; color: var(--na-foreground); font-size: 25px; font-weight: 680; letter-spacing: -.025em; }
 .na-auth-heading p { margin: 8px 0 0; color: var(--na-muted-foreground); font-size: 13px; }
-.na-auth-form :deep(.el-form-item) { margin-bottom: 18px; }
-.na-auth-form :deep(.el-form-item__label) { padding-bottom: 7px; }
-.na-auth-form :deep(.el-input__wrapper) { min-height: 44px; }
-.na-captcha-row { display: grid; grid-template-columns: 1fr 128px; gap: 10px; width: 100%; }
+.na-auth-form :deep(.el-form-item) { margin-bottom: 22px; }
+.na-auth-form :deep(.el-form-item__label) { padding-bottom: 8px; font-size: 13.5px; }
+.na-auth-form :deep(.el-input__wrapper) { min-height: 48px; }
+.na-auth-form :deep(.el-input__inner) { font-size: 14px; }
+.na-captcha-row { display: grid; grid-template-columns: 1fr 140px; gap: 12px; width: 100%; }
 .na-captcha {
   overflow: hidden;
-  height: 44px;
+  height: 48px;
   padding: 0;
   border: 1px solid var(--na-input);
   border-radius: var(--na-radius-sm);
   background: var(--na-muted);
 }
 .na-captcha img { width: 100%; height: 100%; object-fit: cover; }
-.na-submit-item { margin-top: 6px; margin-bottom: 0 !important; }
+.na-submit-item { margin-top: 10px; margin-bottom: 0 !important; }
 .na-login-button {
   position: relative;
   overflow: hidden;
   width: 100%;
-  min-height: 44px;
+  min-height: 48px;
+  font-size: 15px;
 }
 
 .na-btn-ripple-layer {
@@ -937,6 +939,14 @@ const checkInit = async () => {
     opacity: 0;
     transform: translate(-50%, -50%) scale(1.18);
   }
+}
+
+@media (max-width: 1100px) {
+  .na-auth-page {
+    grid-template-columns: minmax(0, 1fr) clamp(460px, 44vw, 540px);
+  }
+  .na-auth-main { padding: 36px 30px; }
+  .na-auth-panel-inner { padding: 36px 32px 30px; }
 }
 
 @media (max-width: 800px) {
