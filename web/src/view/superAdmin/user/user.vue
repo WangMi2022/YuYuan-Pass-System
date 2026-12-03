@@ -6,11 +6,10 @@
       description="维护系统账户、角色归属和启用状态，支持快速检索与密码重置。"
     >
       <template #actions>
+        <span class="role-switch-pill">右上角头像菜单可切换角色</span>
         <el-button type="primary" :icon="Plus" @click="addUser">新增用户</el-button>
       </template>
     </AppPageHeader>
-
-    <warning-bar title="注：右上角头像下拉可切换角色" />
 
     <div class="maa-search-box">
       <el-form ref="searchForm" :inline="true" :model="searchInfo" class="search-form-inline">
@@ -42,56 +41,38 @@
         :default-sort="{ prop: 'ID', order: 'descending' }"
         @sort-change="sortChange"
       >
-        <el-table-column align="center" label="头像" width="76">
+        <el-table-column align="left" label="用户账户" min-width="230" prop="ID" sortable="custom">
           <template #default="scope">
-            <div class="table-avatar-cell">
-              <CustomPic :pic-src="scope.row.headerImgPreviewUrl || scope.row.headerImg" />
+            <div class="user-identity-cell">
+              <div class="table-avatar-cell">
+                <CustomPic :pic-src="scope.row.headerImgPreviewUrl || scope.row.headerImg" />
+              </div>
+              <div class="user-identity-meta">
+                <strong>{{ scope.row.nickName || scope.row.userName || '-' }}</strong>
+                <span class="font-mono text-xs">@{{ scope.row.userName }} · #{{ scope.row.ID }}</span>
+              </div>
             </div>
-          </template>
-        </el-table-column>
-        <el-table-column align="center" label="ID" width="70" prop="ID" sortable="custom">
-          <template #default="scope">
-            <span class="font-mono text-xs text-slate-500 font-semibold">#{{ scope.row.ID }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column
-          align="left"
-          label="用户名"
-          min-width="140"
-          prop="userName"
-        >
-          <template #default="scope">
-            <span class="font-mono text-xs font-semibold text-slate-700 dark:text-slate-200">@{{ scope.row.userName }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column
-          align="left"
-          label="昵称"
-          min-width="140"
-          prop="nickName"
-        >
-          <template #default="scope">
-            <span class="font-medium">{{ scope.row.nickName || '-' }}</span>
           </template>
         </el-table-column>
         <el-table-column
           align="left"
           label="手机号"
-          min-width="150"
+          min-width="136"
           prop="phone"
         >
           <template #default="scope">
-            <span class="font-mono text-xs text-slate-600 dark:text-slate-300">{{ scope.row.phone || '-' }}</span>
+            <span class="font-mono text-xs text-slate-600 dark:text-slate-300">{{ scope.row.phone || '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column
           align="left"
           label="邮箱"
-          min-width="180"
+          min-width="176"
           prop="email"
+          show-overflow-tooltip
         >
           <template #default="scope">
-            <span class="font-mono text-xs text-slate-600 dark:text-slate-300">{{ scope.row.email || '-' }}</span>
+            <span class="font-mono text-xs text-slate-600 dark:text-slate-300">{{ scope.row.email || '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column align="left" label="用户角色" min-width="200">
@@ -143,7 +124,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" :min-width="appStore.operateMinWith" fixed="right">
+        <el-table-column label="操作" width="196" fixed="right" align="center">
           <template #default="scope">
             <div class="table-actions">
               <el-button
@@ -159,9 +140,9 @@
                 @click="resetPasswordFunc(scope.row)"
               >重置密码</el-button>
               <el-button
-                type="danger"
                 link
                 :icon="Delete"
+                class="action-delete-quiet"
                 :loading="deletingUserId === scope.row.ID"
                 @click="deleteUserFunc(scope.row)"
               >删除</el-button>
@@ -420,7 +401,6 @@
 
   import { getAuthorityList } from '@/api/authority'
   import CustomPic from '@/components/customPic/index.vue'
-  import WarningBar from '@/components/warningBar/warningBar.vue'
   import { fetchAndCacheAvatar } from '@/utils/avatarCache'
 
   import { computed, nextTick, ref, watch } from 'vue'
@@ -887,14 +867,61 @@
 </script>
 
 <style lang="scss" scoped>
+  /* 顶部轻量提示胶囊 */
+  .role-switch-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 30px;
+    padding: 0 11px;
+    border: 1px solid var(--na-border);
+    border-radius: 999px;
+    background: var(--na-muted);
+    color: var(--na-muted-foreground);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
   /* 列表检索输入框紧凑尺寸 */
   .compact-search-input {
     width: 155px !important;
   }
 
+  /* 用户身份组合列 */
+  .user-identity-cell {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+  }
+
+  .user-identity-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+
+    strong {
+      overflow: hidden;
+      color: var(--na-foreground);
+      font-size: 13.5px;
+      font-weight: 600;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    span {
+      overflow: hidden;
+      color: var(--na-muted-foreground);
+      font-variant-numeric: tabular-nums;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
   /* 列表头像单元格 */
   .table-avatar-cell {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: center;
 
@@ -907,13 +934,23 @@
   .table-actions {
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
     white-space: nowrap;
 
     :deep(.el-button) {
-      padding: 4px 6px;
+      padding: 4px 5px;
       margin: 0;
       font-size: 13px;
+    }
+
+    :deep(.action-delete-quiet) {
+      color: var(--na-muted-foreground);
+    }
+
+    :deep(.action-delete-quiet:hover),
+    :deep(.action-delete-quiet:focus-visible) {
+      color: var(--na-danger);
     }
   }
 

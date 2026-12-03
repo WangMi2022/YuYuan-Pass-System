@@ -58,15 +58,15 @@
       </header>
 
       <el-table v-loading="loading && !loaded" :data="tableData" row-key="ID" class="operation-table">
-        <el-table-column label="业务单号" min-width="190" fixed="left">
+        <el-table-column label="业务单号" min-width="205" fixed="left">
           <template #default="{ row }">
-            <button type="button" class="order-link" @click="openDetail(row)">{{ row.orderNo }}</button>
+            <button type="button" class="order-link" :title="row.orderNo" @click="openDetail(row)">{{ row.orderNo }}</button>
           </template>
         </el-table-column>
-        <el-table-column label="业务日期" width="120">
-          <template #default="{ row }">{{ dateText(row.businessDate) }}</template>
+        <el-table-column label="业务日期" width="110">
+          <template #default="{ row }"><span class="number">{{ dateText(row.businessDate) }}</span></template>
         </el-table-column>
-        <el-table-column label="资产明细" min-width="230">
+        <el-table-column label="资产明细" min-width="185">
           <template #default="{ row }">
             <div class="asset-summary">
               <strong>{{ firstAssetName(row) }}</strong>
@@ -74,7 +74,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="目标信息" min-width="190">
+        <el-table-column label="目标信息" min-width="155">
           <template #default="{ row }">
             <div class="two-line">
               <span>{{ row.targetLocation || '位置不变' }}</span>
@@ -82,33 +82,34 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="原因" min-width="180" show-overflow-tooltip>
+        <el-table-column label="原因" min-width="145" show-overflow-tooltip>
           <template #default="{ row }">{{ row.reason || row.remarks || '—' }}</template>
         </el-table-column>
-        <el-table-column label="创建人" min-width="120">
-          <template #default="{ row }">{{ row.createdByName || '系统用户' }}</template>
+        <el-table-column label="经办 / 更新" min-width="152">
+          <template #default="{ row }">
+            <div class="two-line">
+              <span>{{ row.createdByName || '系统用户' }}</span>
+              <small class="number">{{ dateTimeText(row.UpdatedAt) }}</small>
+            </div>
+          </template>
         </el-table-column>
-        <el-table-column label="状态" width="100" align="center">
+        <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
             <el-tag :type="orderStatus(row.status).type" effect="light">{{ orderStatus(row.status).label }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="更新时间" min-width="160">
-          <template #default="{ row }">{{ dateTimeText(row.UpdatedAt) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="220" fixed="right" align="center">
+        <el-table-column label="操作" width="156" fixed="right" align="center">
           <template #default="{ row }">
-            <template v-if="row.status === 'draft'">
-              <el-button type="primary" link :icon="Edit" @click="openEdit(row)">编辑</el-button>
-              <el-button type="success" link :loading="processingId === row.ID" @click="submitOrder(row)">提交</el-button>
-              <el-button type="danger" link :icon="Delete" :loading="deletingId === row.ID" @click="removeOrder(row)">删除</el-button>
-            </template>
-            <template v-else>
-              <el-tooltip content="已完成单据已更新资产并生成审计记录，不支持直接修改" placement="top">
-                <span><el-button type="info" link :icon="Lock" disabled>已锁定</el-button></span>
-              </el-tooltip>
-              <el-button type="primary" link :icon="View" @click="openDetail(row)">查看</el-button>
-            </template>
+            <div class="operation-actions">
+              <template v-if="row.status === 'draft'">
+                <el-button size="small" type="primary" link :icon="Edit" @click="openEdit(row)">编辑</el-button>
+                <el-button size="small" type="success" link :loading="processingId === row.ID" @click="submitOrder(row)">提交</el-button>
+                <el-button size="small" link :icon="Delete" class="action-delete-quiet" :loading="deletingId === row.ID" @click="removeOrder(row)">删除</el-button>
+              </template>
+              <template v-else>
+                <el-button size="small" type="primary" link :icon="View" @click="openDetail(row)">查看详情</el-button>
+              </template>
+            </div>
           </template>
         </el-table-column>
         <template #empty>
@@ -289,7 +290,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Close, Delete, Edit, Lock, Plus, Refresh, Search, View } from '@element-plus/icons-vue'
+import { Close, Delete, Edit, Plus, Refresh, Search, View } from '@element-plus/icons-vue'
 import {
   createAssetOperation,
   deleteAssetOperation,
@@ -589,8 +590,14 @@ watch(operationType, async () => {
 .panel-header h2 { margin: 0 0 3px; font-size: 17px; }
 .panel-header span { color: var(--na-muted-foreground); font-size: 12px; }
 .operation-table { --el-table-header-bg-color: var(--na-table-header); --el-table-row-hover-bg-color: var(--na-table-hover); }
-.order-link { padding: 0; border: 0; background: transparent; color: var(--na-primary); font: 600 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.order-link { max-width: 100%; overflow: hidden; padding: 0; border: 0; background: transparent; color: var(--na-primary); font: 600 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.order-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .order-link:focus-visible { border-radius: 3px; }
+.operation-actions { display: flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }
+.operation-actions :deep(.el-button) { min-height: 28px; padding: 4px 4px; margin-left: 0; }
+.operation-actions :deep(.action-delete-quiet) { color: var(--na-muted-foreground); }
+.operation-actions :deep(.action-delete-quiet:hover),
+.operation-actions :deep(.action-delete-quiet:focus-visible) { color: var(--na-danger); }
 .asset-summary, .two-line { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
 .asset-summary strong, .asset-summary span, .two-line span, .two-line small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .asset-summary span, .two-line small { color: var(--na-muted-foreground); font-size: 12px; }

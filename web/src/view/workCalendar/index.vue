@@ -202,7 +202,17 @@
             <small>农历 {{ lunarText(viewedMonth) }}</small>
           </div>
           <div class="calendar-actions">
-            <span class="month-count">本月 {{ monthSchedules.length }} 项</span>
+            <span class="month-count">本月 {{ monthSchedules }} 项</span>
+            <button
+              v-if="hasDailyRecurring"
+              type="button"
+              class="routine-toggle-btn"
+              :class="{ 'is-active': compactDaily }"
+              :aria-pressed="compactDaily"
+              @click="compactDaily = !compactDaily"
+            >
+              {{ compactDaily ? '展开每日例行' : '折叠每日例行' }}
+            </button>
             <el-button @click="goToToday">今天</el-button>
             <div class="month-nav month-nav--main">
               <el-tooltip content="上个月" placement="top">
@@ -239,11 +249,18 @@
               >
                 <div class="day-heading">
                   <span>{{ day.date.getDate() }}</span>
+                  <span v-if="compactDaily && dailyRoutineFor(day.key).length" class="day-routine-dots" :title="`含 ${dailyRoutineFor(day.key).length} 项每日例行`">
+                    <i
+                      v-for="routine in dailyRoutineFor(day.key).slice(0, 4)"
+                      :key="routine.id"
+                      :style="{ background: typeInfo(routine.type).color }"
+                    />
+                  </span>
                   <small>{{ lunarText(day.date) }}</small>
                 </div>
                 <div class="day-events">
                   <button
-                    v-for="schedule in visibleEventsFor(day.key).slice(0, 3)"
+                    v-for="schedule in cellPrimaryEventsFor(day.key).slice(0, 3)"
                     :key="schedule.id"
                     type="button"
                     :style="{ '--schedule-color': typeInfo(schedule.type).color }"
@@ -254,12 +271,12 @@
                     <strong>{{ schedule.title }}</strong>
                   </button>
                   <button
-                    v-if="visibleEventsFor(day.key).length > 3"
+                    v-if="cellPrimaryEventsFor(day.key).length > 3"
                     type="button"
                     class="more-schedules"
                     @click.stop="selectDay(day)"
                   >
-                    还有 {{ visibleEventsFor(day.key).length - 3 }} 项
+                    还有 {{ cellPrimaryEventsFor(day.key).length - 3 }} 项
                   </button>
                 </div>
               </div>
@@ -488,6 +505,14 @@ const visibleSchedulesByDate = computed(() => {
   }
   return grouped
 })
+const compactDaily = ref(false)
+const isDailyRecurring = (schedule) => Boolean(schedule?.recurrence?.enabled && schedule?.recurrence?.frequency === 'daily')
+const hasDailyRecurring = computed(() => visibleSchedules.value.some(isDailyRecurring))
+const dailyRoutineFor = (dateKeyStr) => (visibleSchedulesByDate.value.get(dateKeyStr) || []).filter(isDailyRecurring)
+const cellPrimaryEventsFor = (dateKeyStr) => {
+  const all = visibleSchedulesByDate.value.get(dateKeyStr) || []
+  return compactDaily.value ? all.filter((item) => !isDailyRecurring(item)) : all
+}
 const selectedSchedules = computed(() => visibleSchedulesByDate.value.get(selectedDate.value) || [])
 const monthSchedules = computed(() => calendarDays.value
   .filter((day) => day.isCurrentMonth)
@@ -890,6 +915,11 @@ function isValidScheduleType(type) {
 
 <style scoped lang="scss">
 .work-calendar { min-height: 100%; }
+.routine-toggle-btn { height: 32px; padding: 0 11px; border: 1px solid var(--na-border-strong); border-radius: 8px; background: var(--na-card); color: var(--na-muted-foreground); font-size: .75rem; font-weight: 600; cursor: pointer; transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease; }
+.routine-toggle-btn:hover { border-color: var(--na-primary); color: var(--na-primary); }
+.routine-toggle-btn.is-active { border-color: var(--na-primary); background: var(--na-primary-soft); color: var(--na-primary); }
+.day-routine-dots { display: inline-flex; align-items: center; gap: 3px; margin-right: auto; margin-left: 6px; }
+.day-routine-dots i { width: 6px; height: 6px; border-radius: 50%; }
 .calendar-workspace { display: grid; min-width: 0; grid-template-columns: 254px minmax(0, 1fr); gap: 14px; }
 .calendar-sidebar { min-width: 0; align-self: start; overflow: hidden; }
 .sidebar-section { padding: 15px 16px; }

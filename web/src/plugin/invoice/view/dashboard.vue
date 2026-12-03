@@ -24,10 +24,10 @@
           <small>{{ dashboard.confirmedCount }} 张发票已进入正式统计</small>
         </div>
         <dl class="summary-metrics">
-          <div><dt>不含税金额</dt><dd>{{ money(dashboard.amountCents) }}</dd></div>
-          <div><dt>税额</dt><dd>{{ money(dashboard.taxCents) }}</dd></div>
-          <div class="is-warning"><dt>待人工核对</dt><dd>{{ dashboard.pendingCount }}</dd></div>
-          <div class="is-danger"><dt>识别失败</dt><dd>{{ dashboard.failedCount }}</dd></div>
+          <div><dt>不含税金额</dt><dd>{{ money(dashboard.amountCents) }}</dd><small>已确认票面净额</small></div>
+          <div><dt>税额</dt><dd>{{ money(dashboard.taxCents) }}</dd><small>已确认税额合计</small></div>
+          <div class="is-warning"><dt>待人工核对</dt><dd>{{ dashboard.pendingCount }}</dd><small>复核通过后入账</small></div>
+          <div class="is-danger"><dt>识别失败</dt><dd>{{ dashboard.failedCount }}</dd><small>可在识别页重试</small></div>
         </dl>
       </section>
 
@@ -53,6 +53,7 @@
               <div v-for="item in dashboard.categories.slice(0, 6)" :key="item.categoryId">
                 <i :style="{ backgroundColor: item.color || 'var(--na-primary)' }" />
                 <span>{{ item.name }}</span>
+                <small>{{ categoryShare(item.totalCents) }}</small>
                 <strong>{{ money(item.totalCents) }}</strong>
               </div>
             </div>
@@ -136,28 +137,60 @@ const money = centsToCurrency
 const dateText = invoiceDateText
 const hasTrend = computed(() => dashboard.value.monthlyTrend.some((item) => Number(item.totalCents || 0) > 0))
 
+const categoryShare = (cents) => {
+  const total = Number(dashboard.value.totalCents || 0)
+  if (!total) return '0.0%'
+  return `${((Number(cents || 0) / total) * 100).toFixed(1)}%`
+}
+
+const formatTrendAxisCents = (value, useWan) => {
+  const yuan = Number(value || 0) / 100
+  if (yuan === 0) return '¥0'
+  if (!useWan) {
+    return Number.isInteger(yuan) ? `¥${yuan.toLocaleString('zh-CN')}` : `¥${yuan.toFixed(2)}`
+  }
+  const wan = yuan / 10000
+  const digits = wan >= 10 ? 1 : 2
+  return `¥${ Number(wan.toFixed(digits)) }万`
+}
+
 const trendOption = computed(() => {
   appStore.isDark
   appStore.config.primaryColor
   const theme = chartTheme()
+  const values = dashboard.value.monthlyTrend.map((item) => Number(item.totalCents || 0))
+  const maxCents = Math.max(0, ...values)
+  const useWan = maxCents >= 1000000
   return {
     aria: { enabled: true, description: '近十二个月已确认发票金额趋势' },
     color: [theme.primary],
     tooltip: { trigger: 'axis', valueFormatter: money, backgroundColor: theme.surface, borderColor: theme.grid, textStyle: { color: theme.text } },
-    grid: { left: 20, right: 18, top: 24, bottom: 18, containLabel: true },
+    grid: { left: 16, right: 18, top: 24, bottom: 18, containLabel: true },
     xAxis: {
       type: 'category', boundaryGap: false,
       data: dashboard.value.monthlyTrend.map((item) => item.month.slice(5) + '月'),
       axisLine: { lineStyle: { color: theme.grid } }, axisTick: { show: false }, axisLabel: { color: theme.label }
     },
     yAxis: {
-      type: 'value', axisLine: { show: false }, axisTick: { show: false },
-      splitLine: { lineStyle: { color: theme.grid } }, axisLabel: { color: theme.label, formatter: (value) => `¥${Math.round(value / 10000) / 100}万` }
+      type: 'value', min: 0, axisLine: { show: false }, axisTick: { show: false },
+      splitLine: { lineStyle: { color: theme.grid, type: 'dashed' } },
+      axisLabel: { color: theme.label, formatter: (value) => formatTrendAxisCents(value, useWan) }
     },
     series: [{
-      type: 'line', smooth: true, symbol: 'circle', symbolSize: 7,
-      data: dashboard.value.monthlyTrend.map((item) => Number(item.totalCents || 0)),
-      lineStyle: { width: 3 }, areaStyle: { opacity: 0.1 }, emphasis: { focus: 'series' }
+      type: 'line', smooth: 0.35, smoothMonotone: 'x', symbol: 'circle', symbolSize: 7,
+      data: values,
+      lineStyle: { width: 2.5 },
+      areaStyle: {
+        color: {
+          type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+          colorStops: [
+            { offset: 0, color: theme.primary },
+            { offset: 1, color: 'rgba(109, 93, 251, 0.01)' }
+          ]
+        },
+        opacity: 0.16
+      },
+      emphasis: { focus: 'series' }
     }]
   }
 })
@@ -169,10 +202,19 @@ const categoryOption = computed(() => {
   return {
     aria: { enabled: true, description: '已确认发票分类金额构成' },
     color: dashboard.value.categories.map((item) => item.color).filter(Boolean).concat(chartPalette()),
-    tooltip: { trigger: 'item', formatter: (item) => `${item.name}<br/>${money(item.value)}`, backgroundColor: theme.surface, borderColor: theme.grid, textStyle: { color: theme.text } },
+    title: {
+      text: money(dashboard.value.totalCents),
+      subtext: `共 ${dashboard.value.categories.length} 类`,
+      left: 'center',
+      top: '39%',
+      itemGap: 4,
+      textStyle: { color: theme.text, fontSize: 15, fontWeight: 700 },
+      subtextStyle: { color: theme.label, fontSize: 11 }
+    },
+    tooltip: { trigger: 'item', formatter: (item) => `${item.name}<br/>${money(item.value)} (${item.percent}%)`, backgroundColor: theme.surface, borderColor: theme.grid, textStyle: { color: theme.text } },
     series: [{
-      type: 'pie', radius: ['58%', '78%'], center: ['50%', '50%'], avoidLabelOverlap: true,
-      label: { show: false }, itemStyle: { borderWidth: 3, borderColor: theme.surface },
+      type: 'pie', radius: ['60%', '79%'], center: ['50%', '50%'], avoidLabelOverlap: true,
+      label: { show: false }, itemStyle: { borderWidth: 3, borderColor: theme.surface, borderRadius: 4 },
       data: dashboard.value.categories.map((item) => ({ name: item.name, value: Number(item.totalCents || 0) }))
     }]
   }
@@ -222,8 +264,9 @@ onMounted(loadDashboard)
 .primary-total span, .primary-total small, .summary-metrics dt { color: var(--na-muted-foreground); font-size: .75rem; }
 .primary-total strong { overflow: hidden; margin: 7px 0 5px; color: var(--na-primary); font-size: 1.75rem; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .summary-metrics { display: grid; min-width: 0; grid-template-columns: repeat(4, 1fr); margin: 0; }
-.summary-metrics > div { display: flex; min-width: 0; flex-direction: column; justify-content: center; gap: 7px; padding: 18px; border-left: 1px solid var(--na-border); }
-.summary-metrics dd { margin: 0; overflow: hidden; color: var(--na-foreground); font-size: 1.125rem; font-variant-numeric: tabular-nums; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.summary-metrics > div { display: flex; min-width: 0; flex-direction: column; justify-content: center; gap: 5px; padding: 18px 20px; border-left: 1px solid var(--na-border); }
+.summary-metrics small { color: var(--na-muted-foreground); font-size: .6875rem; }
+.summary-metrics dd { margin: 0; overflow: hidden; color: var(--na-foreground); font-size: 1.25rem; font-variant-numeric: tabular-nums; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .summary-metrics .is-warning dd { color: var(--na-warning); }
 .summary-metrics .is-danger dd { color: var(--na-danger); }
 .dashboard-grid, .detail-grid { display: grid; min-width: 0; gap: 14px; }
@@ -237,9 +280,10 @@ onMounted(loadDashboard)
 .chart-wrap { padding: 6px 10px 12px; }
 .category-layout { padding: 4px 14px 14px; }
 .category-list { display: grid; }
-.category-list > div { display: grid; min-height: 34px; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 8px; border-top: 1px solid var(--na-border); }
+.category-list > div { display: grid; min-height: 34px; grid-template-columns: 8px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; border-top: 1px solid var(--na-border); }
 .category-list i { width: 7px; height: 7px; border-radius: 50%; }
 .category-list span { overflow: hidden; font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
+.category-list small { color: var(--na-muted-foreground); font-size: .7rem; font-variant-numeric: tabular-nums; }
 .category-list strong { font-size: .75rem; font-variant-numeric: tabular-nums; }
 .supplier-list { padding: 2px 16px 12px; }
 .supplier-list > div { display: grid; min-height: 54px; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; border-bottom: 1px solid var(--na-border); }

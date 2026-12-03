@@ -81,13 +81,13 @@
                 :alt="`${row.name}实物照片`"
               >
                 <template #error>
-                  <div class="asset-thumb asset-thumb--empty" aria-label="资产照片无法加载">
-                    <el-icon><Picture /></el-icon>
+                  <div class="asset-thumb asset-thumb--icon" :style="categoryThumbStyle(row)" aria-label="资产分类图标">
+                    <el-icon><component :is="categoryIcon(row)" /></el-icon>
                   </div>
                 </template>
               </el-image>
-              <div v-else class="asset-thumb asset-thumb--empty" aria-hidden="true">
-                <el-icon><Picture /></el-icon>
+              <div v-else class="asset-thumb asset-thumb--icon" :style="categoryThumbStyle(row)" aria-hidden="true">
+                <el-icon><component :is="categoryIcon(row)" /></el-icon>
               </div>
               <div class="identity-copy">
                 <strong>{{ row.name }}</strong>
@@ -116,7 +116,11 @@
           <template #default="{ row }"><span class="money">{{ currency(row.originalValue) }}</span></template>
         </el-table-column>
         <el-table-column label="当前估值" min-width="140" align="right">
-          <template #default="{ row }"><span class="money money--current">{{ currency(row.currentValue) }}</span></template>
+          <template #default="{ row }">
+            <span class="money money--current" :class="{ 'money--zero': Number(row.currentValue || 0) <= 0 || row.status === 'retired' }">
+              {{ currency(row.currentValue) }}
+            </span>
+          </template>
         </el-table-column>
         <el-table-column label="状态" min-width="110" align="center">
           <template #default="{ row }">
@@ -135,7 +139,7 @@
           <template #default="{ row }">
             <div class="asset-actions">
               <el-button size="small" type="primary" link :icon="Edit" @click="openEdit(row)">编辑</el-button>
-              <el-button size="small" type="danger" link :icon="Delete" :loading="deletingId === row.ID" @click="removeAsset(row)">删除</el-button>
+              <el-button size="small" link :icon="Delete" class="action-delete-quiet" :loading="deletingId === row.ID" @click="removeAsset(row)">删除</el-button>
             </div>
           </template>
         </el-table-column>
@@ -296,7 +300,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Picture, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Box, Cpu, Delete, Edit, Key, Monitor, Picture, Plus, Refresh, Search, Van } from '@element-plus/icons-vue'
 import { assetPhotoUrl } from '@/plugin/asset/utils/photo'
 import {
   createAsset,
@@ -372,6 +376,17 @@ const rules = {
 
 const currency = formatCurrency
 const dateText = formatDateText
+const categoryIcon = (row) => {
+  const hint = `${row?.category?.code || ''} ${row?.category?.name || ''}`.toLowerCase()
+  if (/computer|network|server|display|电脑|服务器|网络|显示|终端|主机/.test(hint)) return Monitor
+  if (/soft|license|软件|许可|授权|系统/.test(hint)) return Key
+  if (/vehicle|car|truck|车辆|运输|叉车|搬运/.test(hint)) return Van
+  if (/equip|camera|power|hvac|机电|安防|摄像|空调|设备|生产/.test(hint)) return Cpu
+  return Box
+}
+const categoryThumbStyle = (row) => ({
+  '--cat-accent': row?.category?.color || 'var(--na-primary)'
+})
 const statusMeta = (value) => statusOptions.find((item) => item.value === value) || { label: value || '未知', type: 'info' }
 const statusTotal = computed(() => Object.values(statusCounts.value).reduce((sum, value) => sum + Number(value || 0), 0))
 const statusOptionLabel = (item) => `${item.label}（${statusCounts.value[item.value] || 0}）`
@@ -563,18 +578,29 @@ watch(() => route.query.keyword, (keyword) => {
 .asset-table :deep(.el-table__empty-text) { width: min(40rem, calc(100% - var(--na-space-xl))); }
 .asset-table :deep(.na-empty-state) { width: 100%; margin-inline: auto; padding: var(--na-space-md) var(--na-space-lg); background: transparent; text-align: left; }
 .asset-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.asset-thumb { width: 44px; height: 44px; flex: 0 0 44px; border-radius: 5px; border: 1px solid var(--asset-border); background: var(--na-muted); }
-.asset-thumb--empty { display: grid; place-items: center; color: var(--asset-muted); font-size: 18px; }
+.asset-thumb { width: 42px; height: 42px; flex: 0 0 42px; border-radius: 9px; border: 1px solid var(--asset-border); background: var(--na-muted); }
+.asset-thumb--icon {
+  display: grid;
+  place-items: center;
+  border-color: color-mix(in srgb, var(--cat-accent) 22%, var(--asset-border));
+  background: color-mix(in srgb, var(--cat-accent) 11%, var(--asset-surface));
+  color: var(--cat-accent);
+  font-size: 18px;
+}
 .identity-copy, .two-line { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .identity-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .identity-copy span, .two-line small { color: var(--asset-muted); font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .category-pill { display: inline-flex; align-items: center; gap: 7px; }
 .category-pill i { width: 8px; height: 8px; border-radius: 50%; }
 .number, .money { font-variant-numeric: tabular-nums; }
-.money--current { color: var(--na-primary); font-weight: 600; }
-.asset-actions { display: flex; min-width: 0; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 2px; white-space: nowrap; }
-.asset-actions :deep(.el-button) { min-height: 28px; flex: 0 0 auto; padding: 4px 3px; }
+.money--current { color: var(--asset-text); font-weight: 650; }
+.money--zero { color: var(--asset-muted); font-weight: 400; }
+.asset-actions { display: flex; min-width: 0; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }
+.asset-actions :deep(.el-button) { min-height: 28px; flex: 0 0 auto; padding: 4px 4px; }
 .asset-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.asset-actions :deep(.action-delete-quiet) { color: var(--asset-muted); }
+.asset-actions :deep(.action-delete-quiet:hover),
+.asset-actions :deep(.action-delete-quiet:focus-visible) { color: var(--na-danger); }
 .drawer-title { display: flex; flex-direction: column; gap: 4px; }
 .drawer-title span { color: var(--asset-text); font-size: 20px; font-weight: 700; }
 .drawer-title small { color: var(--asset-muted); font-weight: 400; }

@@ -50,18 +50,18 @@
             @keyup.enter="openDocument(row)"
           >
             <span class="doc-icon" :class="docType(row).group">
-              <el-icon><Document /></el-icon>
+              <el-icon><component :is="docType(row).icon" /></el-icon>
             </span>
             <span class="doc-card-body">
               <span class="doc-name">{{ row.title || row.originalName }}</span>
               <span class="doc-subtitle">{{ row.originalName }}</span>
               <span class="doc-meta">
                 <el-tag size="small" effect="plain">{{ docType(row).label }}</el-tag>
-                <span>{{ fileSize(row.fileSize) }}</span>
-                <span>{{ dateText(row.UpdatedAt || row.updatedAt) }}</span>
+                <span class="doc-meta-item">{{ fileSize(row.fileSize) }}</span>
+                <span class="doc-meta-item">{{ dateText(row.UpdatedAt || row.updatedAt) }}</span>
               </span>
             </span>
-            <el-button type="danger" link :icon="Delete" class="doc-delete" :loading="deletingId === row.ID" @click.stop="removeDocument(row)">删除</el-button>
+            <el-button link :icon="Delete" class="doc-delete" :loading="deletingId === row.ID" @click.stop="removeDocument(row)">删除</el-button>
           </div>
 
           <AppEmptyState v-if="!loading && !tableData.length" compact title="文档库为空" description="上传第一份业务文档后，可在右侧查看原文件和在线版本。">
@@ -261,19 +261,27 @@
           </el-tabs>
         </template>
 
-        <AppEmptyState
-          v-else
-          class="editor-empty"
-          title="选择一份文档"
-          description="从左侧文档列表选择记录，右侧将显示原文件预览、在线内容和版本操作。"
-          :highlights="total ? [`当前共有 ${total} 份文档`] : ['当前文档库为空']"
-        >
-          <template #actions>
-            <el-upload :show-file-list="false" :http-request="uploadFile" :before-upload="beforeUpload">
-              <el-button type="primary" :icon="UploadFilled" :loading="uploading">上传文档</el-button>
-            </el-upload>
-          </template>
-        </AppEmptyState>
+        <div v-else class="editor-empty-stage">
+          <div class="editor-empty-copy">
+            <span class="editor-empty-badge"><el-icon><Reading /></el-icon></span>
+            <h3>从左侧选择文档进行预览或在线维护</h3>
+            <p>
+              {{ total ? `当前文档库共收录 ${total} 份资料，点击左侧条目即可查看原件或在线编辑。` : '当前文档库暂无资料，可将文件直接拖入下方区域快速归档。' }}
+            </p>
+          </div>
+          <el-upload
+            drag
+            class="editor-dropzone"
+            :show-file-list="false"
+            :http-request="uploadFile"
+            :before-upload="beforeUpload"
+            accept=".txt,.md,.markdown,.html,.htm,.json,.xml,.csv,.yaml,.yml,.ini,.conf,.log,.doc,.docs,.docx,.pdf,.xls,.xlsx"
+          >
+            <el-icon class="dropzone-icon"><UploadFilled /></el-icon>
+            <div class="dropzone-title">将文档拖拽到此处，或 <em>点击选择文件上传</em></div>
+            <div class="dropzone-hint">支持 Word、Excel、PDF、Markdown、JSON、CSV 等格式，单文件上限 100 MB</div>
+          </el-upload>
+        </div>
       </section>
     </section>
 
@@ -339,7 +347,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, Close, Delete, Document, Download, Edit, Refresh, Search, UploadFilled } from '@element-plus/icons-vue'
+import { Check, Close, Delete, Document, Download, Edit, Grid, Reading, Refresh, Search, Tickets, UploadFilled } from '@element-plus/icons-vue'
 import { deleteDocument, downloadDocumentFile, getDocumentDetail, getDocumentList, updateDocumentContent, uploadDocument } from '@/plugin/document/api/document'
 import { formatDateText } from '@/utils/format'
 import AppPageHeader from '@/components/page/AppPageHeader.vue'
@@ -760,12 +768,12 @@ const loadWordFromOriginal = async (force = false) => {
 
 const docType = (doc = {}) => {
   const ext = extFromDoc(doc)
-  if (markdownExts.includes(ext)) return { label: 'MD', group: 'markdown', groupLabel: 'MARKDOWN' }
-  if (plainTextExts.includes(ext)) return { label: ext.toUpperCase(), group: 'text', groupLabel: 'TEXT DOCUMENT' }
-  if (docExts.includes(ext)) return { label: ext === 'docx' ? 'DOCX' : 'DOC', group: 'word', groupLabel: 'WORD DOCUMENT' }
-  if (excelPreviewExts.includes(ext)) return { label: ext.toUpperCase(), group: 'excel', groupLabel: 'EXCEL DOCUMENT' }
-  if (pdfPreviewExts.includes(ext)) return { label: 'PDF', group: 'pdf', groupLabel: 'PDF DOCUMENT' }
-  return { label: ext ? ext.toUpperCase() : 'FILE', group: 'file', groupLabel: 'DOCUMENT' }
+  if (markdownExts.includes(ext)) return { label: 'MD', group: 'markdown', groupLabel: 'MARKDOWN', icon: Tickets }
+  if (plainTextExts.includes(ext)) return { label: ext.toUpperCase(), group: 'text', groupLabel: 'TEXT DOCUMENT', icon: Tickets }
+  if (docExts.includes(ext)) return { label: ext === 'docx' ? 'DOCX' : 'DOC', group: 'word', groupLabel: 'WORD DOCUMENT', icon: Reading }
+  if (excelPreviewExts.includes(ext)) return { label: ext.toUpperCase(), group: 'excel', groupLabel: 'EXCEL DOCUMENT', icon: Grid }
+  if (pdfPreviewExts.includes(ext)) return { label: 'PDF', group: 'pdf', groupLabel: 'PDF DOCUMENT', icon: Document }
+  return { label: ext ? ext.toUpperCase() : 'FILE', group: 'file', groupLabel: 'DOCUMENT', icon: Document }
 }
 
 const shouldPreview = (doc = {}) => {
@@ -1179,12 +1187,25 @@ onBeforeUnmount(() => {
 .doc-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
   min-width: 0;
+  white-space: nowrap;
+}
+
+.doc-meta-item {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .doc-delete {
   min-width: 44px;
+  color: var(--el-text-color-secondary);
+}
+
+.doc-delete:hover,
+.doc-delete:focus-visible {
+  color: var(--na-danger, #dc2626);
 }
 
 .pagination-wrap {
@@ -1638,8 +1659,99 @@ onBeforeUnmount(() => {
   background: #64748b;
 }
 
-.editor-empty {
-  min-height: clamp(280px, calc(100vh - 370px), 420px);
+.editor-empty-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  min-height: clamp(340px, calc(100vh - 340px), 520px);
+  padding: 28px 24px;
+}
+
+.editor-empty-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 460px;
+  text-align: center;
+}
+
+.editor-empty-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 12px;
+  border-radius: 13px;
+  background: var(--na-primary-soft);
+  color: var(--na-primary);
+  font-size: 22px;
+}
+
+.editor-empty-copy h3 {
+  margin: 0 0 6px;
+  color: var(--na-foreground);
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.editor-empty-copy p {
+  margin: 0;
+  color: var(--na-muted-foreground);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.editor-dropzone {
+  width: min(100%, 480px);
+}
+
+.editor-dropzone :deep(.el-upload) {
+  width: 100%;
+}
+
+.editor-dropzone :deep(.el-upload-dragger) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 26px 20px;
+  border: 1.5px dashed var(--na-border-strong);
+  border-radius: 14px;
+  background: var(--na-surface-subtle);
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.editor-dropzone :deep(.el-upload-dragger:hover) {
+  border-color: var(--na-primary);
+  background: var(--na-primary-soft);
+}
+
+.dropzone-icon {
+  margin-bottom: 8px;
+  color: var(--na-primary);
+  font-size: 28px;
+}
+
+.dropzone-title {
+  color: var(--na-foreground);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.dropzone-title em {
+  color: var(--na-primary);
+  font-style: normal;
+  font-weight: 650;
+}
+
+.dropzone-hint {
+  margin-top: 5px;
+  color: var(--na-muted-foreground);
+  font-size: 12px;
 }
 
 @media (max-width: 1280px) {

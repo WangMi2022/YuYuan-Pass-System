@@ -130,7 +130,7 @@
             <template v-if="moduleLoaded.assets">
               <dl class="asset-summary">
                 <div><dt>资产档案</dt><dd><AnimatedValue :value="Number(assetDashboard.assetKinds || 0)" :format="formatNumber" /></dd><small>{{ formatNumber(assetDashboard.categoryCount) }} 个分类</small></div>
-                <div><dt>账面原值</dt><dd><AnimatedValue :value="Number(assetDashboard.originalValue || 0)" :format="formatCompactCurrency" /></dd><small>当前估值 {{ formatCompactCurrency(assetDashboard.currentValue) }}</small></div>
+                <div><dt>当前估值</dt><dd><AnimatedValue :value="Number(assetDashboard.currentValue || 0)" :format="formatCompactCurrency" /></dd><small>账面保值率 {{ valueRetentionText }}</small></div>
                 <div class="asset-summary-cell--health">
                   <div class="asset-summary-content">
                     <dt>资产健康度</dt>
@@ -533,6 +533,12 @@ const healthRate = computed(() => {
   const total = Number(assetDashboard.value.totalQuantity || 0)
   return total ? ((controlledQuantity.value / total) * 100).toFixed(1) : '0.0'
 })
+const valueRetentionText = computed(() => {
+  const orig = Number(assetDashboard.value.originalValue || 0)
+  const curr = Number(assetDashboard.value.currentValue || 0)
+  if (!orig || orig <= 0) return '—'
+  return `${Math.min(999.9, Math.max(0, (curr / orig) * 100)).toFixed(1)}%`
+})
 const healthTone = computed(() => {
   const rate = Number(healthRate.value || 0)
   if (rate >= 90) return 'success'
@@ -578,10 +584,18 @@ const metrics = computed(() => {
   }
   if ((access.value.assetOperations && moduleLoaded.value.assetDrafts) || (access.value.invoices && moduleLoaded.value.invoices)) {
     const pendingHints = []
-    if (access.value.assetOperations && moduleLoaded.value.assetDrafts) pendingHints.push(`${formatNumber(assetDraftTotal.value)} 项资产业务`)
+    const draftCount = Number(assetDraftTotal.value || 0)
+    const reviewCount = Number(invoiceDashboard.value.pendingCount || 0)
+    const failCount = Number(invoiceDashboard.value.failedCount || 0)
+    if (access.value.assetOperations && moduleLoaded.value.assetDrafts && draftCount > 0) {
+      pendingHints.push(`${formatNumber(draftCount)} 项资产业务`)
+    }
     if (access.value.invoices && moduleLoaded.value.invoices) {
-      pendingHints.push(`${formatNumber(invoiceDashboard.value.pendingCount)} 张待核对`)
-      pendingHints.push(`${formatNumber(invoiceDashboard.value.failedCount)} 张失败`)
+      if (reviewCount > 0) pendingHints.push(`${formatNumber(reviewCount)} 张待核对`)
+      if (failCount > 0) pendingHints.push(`${formatNumber(failCount)} 张识别异常`)
+    }
+    if (!pendingHints.length) {
+      pendingHints.push('暂无积压业务与待审发票')
     }
     const pendingStale = (moduleFailed.value.assetDrafts && moduleLoaded.value.assetDrafts) || (moduleFailed.value.invoices && moduleLoaded.value.invoices)
     items.push({

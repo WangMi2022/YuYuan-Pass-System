@@ -7,7 +7,7 @@
       v-if="config.show_watermark"
       :font="font"
       :z-index="30"
-      :gap="[180, 150]"
+      :gap="[220, 180]"
       class="!absolute !inset-0 !pointer-events-none"
       :content="userStore.userInfo.nickName"
     />
@@ -83,11 +83,13 @@
 
   useResponsive(true)
   const font = reactive({
-    color: 'rgba(0, 0, 0, .15)'
+    color: 'rgba(15, 23, 42, .055)',
+    fontSize: 13,
+    fontWeight: 500
   })
 
   watchEffect(() => {
-    font.color = isDark.value ? 'rgba(255,255,255, .15)' : 'rgba(0, 0, 0, .15)'
+    font.color = isDark.value ? 'rgba(244, 246, 251, .06)' : 'rgba(15, 23, 42, .055)'
   })
 
   const router = useRouter()

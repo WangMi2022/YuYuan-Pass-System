@@ -516,16 +516,23 @@ const checkInit = async () => {
 .na-auth-brand {
   position: absolute;
   z-index: 3;
-  top: 28px;
-  left: 32px;
-  display: flex;
+  top: 24px;
+  left: 26px;
+  display: inline-flex;
   align-items: center;
   gap: 10px;
+  padding: 7px 14px 7px 9px;
+  border: 1px solid rgb(255 255 255 / 20%);
+  border-radius: 13px;
+  background: rgb(15 23 42 / 48%);
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  box-shadow: 0 8px 24px rgb(15 23 42 / 22%);
   color: #fff;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 650;
   letter-spacing: -.01em;
-  text-shadow: 0 1px 8px rgb(0 0 0 / 32%);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 35%);
 }
 
 .na-auth-brand-image { width: 32px; height: 32px; border-radius: 8px; object-fit: contain; }
