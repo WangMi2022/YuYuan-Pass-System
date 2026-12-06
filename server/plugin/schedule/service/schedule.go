@@ -131,6 +131,13 @@ func (s *workScheduleService) Update(ctx context.Context, userID uint, payload s
 	}
 
 	db := global.MAA_DB.WithContext(ctx)
+	if scheduleTenantCalendarEditEnabled() {
+		schedule, err := editTenantSchedule(db, userID, payload.ID, &updated)
+		if err != nil {
+			return scheduleResponse.WorkSchedule{}, err
+		}
+		return toScheduleResponse(schedule), nil
+	}
 	var schedule model.WorkSchedule
 	if err = db.Transaction(func(tx *gorm.DB) error {
 		if err := ownedScheduleQuery(tx, userID).Where("id = ?", payload.ID).First(&schedule).Error; err != nil {
@@ -161,7 +168,12 @@ func (s *workScheduleService) Delete(ctx context.Context, userID, id uint) error
 	if userID == 0 || id == 0 {
 		return errors.New("日程参数不正确")
 	}
-	return global.MAA_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	db := global.MAA_DB.WithContext(ctx)
+	if scheduleTenantCalendarEditEnabled() {
+		_, err := editTenantSchedule(db, userID, id, nil)
+		return err
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
 		result := tx.Where("id = ? AND user_id = ?", id, userID).Delete(&model.WorkSchedule{})
 		if result.Error != nil {
 			return result.Error
