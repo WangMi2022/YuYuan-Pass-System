@@ -24,12 +24,13 @@ var (
 )
 
 const usage = `用法：
-  server data-scope [plan] --config <配置路径> [--module schedule [--schedule-evidence <CSV>]]
+  server data-scope [plan] --config <配置路径> [--module schedule [--schedule-evidence <CSV>] [--observe-schedule-scope]]
   server data-scope bootstrap --config <配置路径> --expect-db <数据库名> --confirm-bootstrap
   server data-scope expand-schedule --config <配置路径> --expect-db <数据库名> --confirm-schedule-expand
   server data-scope backfill-schedule --config <配置路径> --expect-db <数据库名> --expect-schema <schema> --batch-size <1–500> --schedule-evidence <CSV> --confirm-schedule-backfill
 
 plan：只读统计 PostgreSQL 组织归属情况（默认）；--module schedule 追加个人日程及提醒的归属预检。
+  --observe-schedule-scope 额外统计拟议租户范围的过滤差异，不改变访问权限。
 bootstrap：初始化单组织旧库的默认租户、根部门和账号归属，不改变读取权限。
 expand-schedule：只扩展日程和提醒的可空租户归属结构，不回填或改变查询。
 backfill-schedule：只填一批与已批准历史证据匹配的空租户归属，不改变读取权限。
@@ -57,6 +58,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	confirmBackfill := flags.Bool("confirm-schedule-backfill", false, "acknowledge schedule ownership writes")
 	module := flags.String("module", "", "optional read-only business module")
 	evidencePath := flags.String("schedule-evidence", "", "approved historical schedule ownership CSV")
+	observeScheduleScope := flags.Bool("observe-schedule-scope", false, "compare legacy and scoped schedule eligibility without changing access")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		_, err = io.WriteString(out, usage)
 		return err
@@ -65,13 +67,17 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	seen := make(map[string]bool)
 	flags.Visit(func(arg *flag.Flag) { seen[arg.Name] = true })
-	if seen["module"] && (mode != "plan" || *module != "schedule") {
+	schedulePlan := mode == "plan" && *module == "schedule"
+	if seen["module"] && !schedulePlan {
 		return errors.New("--module schedule 仅适用于只读 plan")
+	}
+	if seen["observe-schedule-scope"] && !schedulePlan {
+		return errors.New("--observe-schedule-scope 仅适用于 plan --module schedule")
 	}
 	if mode != "backfill-schedule" && (seen["expect-schema"] || seen["batch-size"] || seen["confirm-schedule-backfill"]) {
 		return errors.New("回填确认参数仅适用于 backfill-schedule")
 	}
-	if seen["schedule-evidence"] && mode != "backfill-schedule" && (mode != "plan" || *module != "schedule") {
+	if seen["schedule-evidence"] && mode != "backfill-schedule" && !schedulePlan {
 		return errors.New("--schedule-evidence 仅适用于 plan --module schedule 或 backfill-schedule")
 	}
 	switch mode {
@@ -138,7 +144,11 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	case "backfill-schedule":
 		result, err = backfillSchedule(ctx, db, *expected, *expectedSchema, *batchSize, evidence)
 	case "plan":
-		result, err = inspectPlan(ctx, db, *module == "schedule", evidence)
+		var schedule *schedulePlanOptions
+		if *module == "schedule" {
+			schedule = &schedulePlanOptions{evidence: evidence, observeScope: *observeScheduleScope}
+		}
+		result, err = inspectPlan(ctx, db, schedule)
 	}
 	if err != nil {
 		if errors.Is(err, ErrDatabaseMismatch) || errors.Is(err, ErrSchemaMismatch) || errors.Is(err, ErrUnsafeBootstrap) ||

@@ -65,10 +65,15 @@ type BootstrapResult struct {
 // Inspect reads a stable PostgreSQL snapshot without creating any schema or
 // assigning any ownership, even when run using a write-capable database role.
 func Inspect(ctx context.Context, db *sql.DB) (Report, error) {
-	return inspectPlan(ctx, db, false, scheduleEvidence{})
+	return inspectPlan(ctx, db, nil)
 }
 
-func inspectPlan(ctx context.Context, db *sql.DB, includeSchedule bool, evidence scheduleEvidence) (Report, error) {
+type schedulePlanOptions struct {
+	evidence     scheduleEvidence
+	observeScope bool
+}
+
+func inspectPlan(ctx context.Context, db *sql.DB, schedule *schedulePlanOptions) (Report, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return Report{}, err
@@ -79,8 +84,8 @@ func inspectPlan(ctx context.Context, db *sql.DB, includeSchedule bool, evidence
 		return Report{}, err
 	}
 	shape := schedulePlanShape{organizationComplete: true}
-	if includeSchedule {
-		if err := evidence.validateTarget(database, schema); err != nil {
+	if schedule != nil {
+		if err := schedule.evidence.validateTarget(database, schema); err != nil {
 			return Report{}, err
 		}
 		// PostgreSQL raises an error instead of returning a misleading RLS-
@@ -97,10 +102,17 @@ func inspectPlan(ctx context.Context, db *sql.DB, includeSchedule bool, evidence
 	if err != nil {
 		return Report{}, err
 	}
-	if includeSchedule {
-		report.Schedule, err = inspectSchedule(ctx, tx, shape.scheduleState, report.Schema == "ready", evidence)
+	if schedule != nil {
+		organizationReady := report.Schema == "ready"
+		report.Schedule, err = inspectSchedule(ctx, tx, shape.scheduleState, organizationReady, schedule.evidence)
 		if err != nil {
 			return Report{}, err
+		}
+		if schedule.observeScope {
+			report.Schedule.ScopeObservation, err = observeScheduleScope(ctx, tx, report.Schedule, organizationReady)
+			if err != nil {
+				return Report{}, err
+			}
 		}
 	}
 	return report, tx.Commit()

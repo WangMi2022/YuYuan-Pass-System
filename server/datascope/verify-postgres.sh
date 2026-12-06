@@ -83,6 +83,11 @@ assert report["schedule"] == {
     "schedules": counts, "notifications": dict(counts, parentIssues={}),
 }, report
 print("Built CLI schedule plan: legacy owners stay unverified, backfill counts withheld")'
+docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/fixture.yaml --module schedule --observe-schedule-scope | python3 -c '
+import json, sys
+observation = json.load(sys.stdin)["schedule"]["scopeObservation"]
+assert observation == {"state":"blocked", "blockers":["organization_not_ready", "schedule_tenant_schema_not_expanded"]}, observation
+print("Built CLI scope observation: unprepared schema withholds both sides of the comparison")'
 result=$(docker exec "$fixture" /maa-verify/maa-server data-scope bootstrap --config /tmp/fixture.yaml --expect-db maa_datascope_test --confirm-bootstrap)
 printf '%s\n' "$result" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["usersAssigned"]==1 and r["report"]["schema"]=="ready"; print("Built CLI bootstrap: verified in disposable fixture")'
 ready_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/fixture.yaml --module schedule)
@@ -165,7 +170,7 @@ docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v
 
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
   -c 'ALTER TABLE work_schedules ENABLE ROW LEVEL SECURITY'
-if filtered=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module schedule 2>"$scratch/rls.err"); then
+if filtered=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module schedule --observe-schedule-scope 2>"$scratch/rls.err"); then
   printf 'A policy-filtered report must not appear complete\n' >&2
   exit 1
 fi
@@ -252,6 +257,12 @@ write_schedule_evidence "$schedule_evidence" 'maa_datascope_test,schedule_expand
 plan_schedule_fixture() {
   docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand.yaml --module schedule "$@"
 }
+plan_schedule_fixture --observe-schedule-scope | python3 -c '
+import json, sys
+schedule = json.load(sys.stdin)["schedule"]
+assert schedule["tenantSchema"] == "expanded", schedule
+assert schedule["scopeObservation"] == {"state":"blocked", "blockers":["schedule_notification_read_state_unavailable"]}, schedule
+print("Built CLI scope observation: missing read_at is not an empty comparison")'
 expanded_plan=$(plan_schedule_fixture --schedule-evidence "$schedule_evidence")
 printf '%s\n' "$expanded_plan" | python3 -c '
 import json, sys
@@ -400,7 +411,8 @@ INSERT INTO work_schedule_notifications (id, schedule_id, user_id, deleted_at, t
     (21, 10, 1, NULL, (SELECT tenant_id FROM sys_users WHERE id = 1)),
     (22, 12, 2, NULL, NULL), (23, 10, 3, NULL, NULL), (24, 11, 1, NULL, NULL),
     (25, 14, 1, NULL, NULL), (26, 10, 1, CURRENT_TIMESTAMP, NULL),
-    (27, 999, 1, NULL, NULL), (31, 13, 4, NULL, NULL), (32, 16, 5, NULL, NULL), (33, 17, 1, NULL, NULL);
+    (27, 999, 1, NULL, NULL), (31, 13, 4, NULL, NULL), (32, 16, 5, NULL, NULL), (33, 17, 1, NULL, NULL),
+    (34, 13, 1, NULL, NULL); -- active recipient, inactive parent's owner
 -- Simulate mismatched values left by a historical import into this disposable database.
 -- The resulting catalog shape is intact, so a rehearsal still has to flag row drift.
 BEGIN;
@@ -425,9 +437,32 @@ write_schedule_evidence "$schedule_evidence" \
   'maa_datascope_test,schedule_expand_cli,14,1,1'
 rehearse_schedule() {
   docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand-reader.yaml --module schedule \
-    --schedule-evidence "$schedule_evidence"
+    --schedule-evidence "$schedule_evidence" "$@"
 }
+# Mark one already scoped and one legacy-only reminder read so that the
+# observer must distinguish unread counts from the unpaginated list totals.
+schedule_fixture_sql -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications ADD COLUMN read_at timestamptz; UPDATE schedule_expand_cli.work_schedule_notifications SET read_at = CURRENT_TIMESTAMP WHERE id IN (21, 24)'
 rehearsal=$(rehearse_schedule)
+observed=$(rehearse_schedule --observe-schedule-scope)
+observed_without_evidence=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand-reader.yaml --module schedule --observe-schedule-scope)
+python3 - "$rehearsal" "$observed" "$observed_without_evidence" <<'PY'
+import json, sys
+baseline, measured, without_evidence = map(json.loads, sys.argv[1:])
+observation = measured["schedule"].pop("scopeObservation")
+assert baseline == measured, measured
+assert observation == without_evidence["schedule"]["scopeObservation"], without_evidence
+assert observation == {
+    "state": "available", "blockers": [],
+    "schedules": {"legacyEligible": 6, "scopedEligible": 2, "excluded": {
+        "missing_tenant": 2, "tenant_mismatch": 1, "unassigned_organization": 1,
+    }},
+    "notifications": {"legacyEligible": 11, "scopedEligible": 1, "legacyUnread": 9, "scopedUnread": 0, "excluded": {
+        "missing_tenant": 4, "owner_mismatch": 2, "parent_tenant_mismatch": 1,
+        "tenant_mismatch": 1, "missing_parent_tenant": 1, "unassigned_organization": 1,
+    }},
+}, observation
+print("Built CLI scope observation: eligible/unread differences, exact owner and tenant, independent of evidence")
+PY
 printf '%s\n' "$rehearsal" | python3 -c '
 import json, sys
 report = json.load(sys.stdin)
@@ -440,7 +475,7 @@ assert backfill == {
         "inactive_user": 1, "tenant_mismatch": 1, "unassigned_organization": 1, "historical_evidence_missing": 1,
     }},
     "notifications": {"candidates": 2, "alreadyAssigned": 1, "waitingForParent": 1, "blocked": {
-        "owner_mismatch": 1, "deleted_schedule": 1, "missing_schedule": 1, "inactive_user": 1,
+        "owner_mismatch": 2, "deleted_schedule": 1, "missing_schedule": 1, "inactive_user": 1,
         "tenant_mismatch": 1, "parent_tenant_mismatch": 2, "unassigned_organization": 1, "historical_evidence_missing": 1,
     }},
 }, schedule
@@ -453,17 +488,23 @@ print("Built CLI schedule backfill plan: read-only multi-tenant, exact owner, st
 backfill_schedule 2 | assert_backfill_batch 2 1 1
 backfill_schedule 2 | assert_backfill_batch 2 0 2
 backfill_schedule 2 | assert_backfill_batch 2 0 0
-rehearse_schedule | python3 -c '
+rehearse_schedule --observe-schedule-scope | python3 -c '
 import json, sys
-b = json.load(sys.stdin)["schedule"]["backfill"]
+s = json.load(sys.stdin)["schedule"]
+b = s["backfill"]
 assert b["schedules"] == {"candidates": 0, "alreadyAssigned": 3, "blocked": {
     "inactive_user": 1, "tenant_mismatch": 1, "unassigned_organization": 1, "historical_evidence_missing": 1,
 }}, b
 assert b["notifications"] == {"candidates": 0, "alreadyAssigned": 5, "blocked": {
-    "owner_mismatch": 1, "deleted_schedule": 1, "missing_schedule": 1, "inactive_user": 1,
+    "owner_mismatch": 2, "deleted_schedule": 1, "missing_schedule": 1, "inactive_user": 1,
     "tenant_mismatch": 1, "parent_tenant_mismatch": 1, "unassigned_organization": 1, "historical_evidence_missing": 1,
 }}, b
-print("Built CLI backfill-schedule: mixed candidates filled; mismatched and unverified rows untouched")'
+print("Built CLI backfill-schedule: mixed candidates filled; mismatched and unverified rows untouched")
+o = s["scopeObservation"]
+assert o["schedules"]["legacyEligible"] == 6 and o["schedules"]["scopedEligible"] == 3, o
+n = o["notifications"]
+assert (n["legacyEligible"], n["scopedEligible"], n["legacyUnread"], n["scopedUnread"]) == (11, 5, 9, 3), o
+print("Built CLI scope observation: stored assignments raise scoped counts, not legacy counts")'
 
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
   -c 'ALTER TABLE schedule_expand_cli.sys_user_departments RENAME COLUMN is_primary TO fixture_primary'

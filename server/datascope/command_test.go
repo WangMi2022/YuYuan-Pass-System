@@ -95,3 +95,15 @@ func TestModuleFlagOnlySupportsReadOnlySchedulePlan(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleScopeObservationOnlySupportsReadOnlySchedulePlan(t *testing.T) {
+	for _, mode := range []string{"plan", "bootstrap", "expand-schedule", "backfill-schedule"} {
+		for _, option := range []string{"--observe-schedule-scope", "--observe-schedule-scope=false"} {
+			var output bytes.Buffer
+			err := Run(context.Background(), []string{mode, "--config", "missing-fixture.yaml", option}, &output)
+			if err == nil || !strings.Contains(err.Error(), "--observe-schedule-scope 仅适用于 plan --module schedule") || output.Len() != 0 {
+				t.Fatalf("expected observation option validation before config for %s %s: %v", mode, option, err)
+			}
+		}
+	}
+}

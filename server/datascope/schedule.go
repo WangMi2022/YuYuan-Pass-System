@@ -55,11 +55,12 @@ SELECT notification, deleted, owner_issue, parent_issue, backfill, count(*)
 FROM classified GROUP BY notification, deleted, owner_issue, parent_issue, backfill`
 
 type ScheduleReport struct {
-	Schema        string                      `json:"schema"`
-	TenantSchema  string                      `json:"tenantSchema,omitempty"`
-	Schedules     *ScheduleCounts             `json:"schedules,omitempty"`
-	Notifications *ScheduleNotificationCounts `json:"notifications,omitempty"`
-	Backfill      *ScheduleBackfillReport     `json:"backfill,omitempty"`
+	Schema           string                      `json:"schema"`
+	TenantSchema     string                      `json:"tenantSchema,omitempty"`
+	Schedules        *ScheduleCounts             `json:"schedules,omitempty"`
+	Notifications    *ScheduleNotificationCounts `json:"notifications,omitempty"`
+	Backfill         *ScheduleBackfillReport     `json:"backfill,omitempty"`
+	ScopeObservation *ScheduleScopeObservation   `json:"scopeObservation,omitempty"`
 }
 
 type ScheduleBackfillReport struct {
@@ -155,6 +156,17 @@ func inspectScheduleShape(ctx context.Context, tx scheduleCatalogQuerier, schema
 	return shape, nil
 }
 
+func scheduleTenantBlockers(organizationReady bool, tenantSchema string) []string {
+	blockers := []string{}
+	if !organizationReady {
+		blockers = append(blockers, "organization_not_ready")
+	}
+	if tenantSchema != "expanded" {
+		blockers = append(blockers, "schedule_tenant_schema_not_expanded")
+	}
+	return blockers
+}
+
 func inspectSchedule(ctx context.Context, tx *sql.Tx, state string, organizationReady bool, evidence scheduleEvidence) (*ScheduleReport, error) {
 	if state != "available" {
 		return &ScheduleReport{Schema: state}, nil
@@ -173,14 +185,8 @@ func inspectSchedule(ctx context.Context, tx *sql.Tx, state string, organization
 			ParentIssues:   make(map[string]int64),
 		},
 	}
-	backfill := &ScheduleBackfillReport{State: "blocked", Blockers: []string{}}
+	backfill := &ScheduleBackfillReport{State: "blocked", Blockers: scheduleTenantBlockers(organizationReady, tenantSchema)}
 	report.Backfill = backfill
-	if !organizationReady {
-		backfill.Blockers = append(backfill.Blockers, "organization_not_ready")
-	}
-	if tenantSchema != "expanded" {
-		backfill.Blockers = append(backfill.Blockers, "schedule_tenant_schema_not_expanded")
-	}
 	canRehearse := len(backfill.Blockers) == 0
 	if canRehearse {
 		backfill.State = "available"
