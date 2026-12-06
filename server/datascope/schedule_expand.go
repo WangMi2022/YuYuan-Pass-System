@@ -118,6 +118,35 @@ func PrepareScheduleTenantWrite(ctx context.Context, tx scheduleWriteTx) error {
 	return nil
 }
 
+// PrepareScheduleTenantRead validates the same complete expansion as writes,
+// including reminder structure, but only takes ACCESS SHARE table locks. It must
+// run in the same read transaction as actor resolution and business queries;
+// it neither migrates data nor claims the trigger protection of the write gate.
+func PrepareScheduleTenantRead(ctx context.Context, tx scheduleWriteTx) error {
+	for _, statement := range []string{
+		`SET LOCAL lock_timeout = '3s'`,
+		`SET LOCAL row_security = off`,
+		`LOCK TABLE sys_tenants, sys_departments, sys_user_departments, sys_users,
+			work_schedules, work_schedule_notifications IN ACCESS SHARE MODE`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	var schema string
+	if err := tx.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
+		return err
+	}
+	state, err := checkScheduleExpansionTarget(ctx, tx, schema)
+	if err != nil {
+		return err
+	}
+	if state != "expanded" {
+		return fmt.Errorf("%w: schedule_tenant_schema_not_expanded", ErrUnsafeScheduleExpansion)
+	}
+	return nil
+}
+
 func checkScheduleExpansionTarget(ctx context.Context, tx scheduleCatalogQuerier, schema string) (string, error) {
 	shape, err := inspectScheduleShape(ctx, tx, schema)
 	if err != nil {

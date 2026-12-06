@@ -123,6 +123,7 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 	backendPID := calendarBackend(t)
 	checkReminderScan := func(t *testing.T) {
 		t.Helper()
+		t.Setenv("MAA_SCHEDULE_TENANT_CALENDAR_READ", "true")
 		tx := orm.WithContext(ctx).Begin()
 		if tx.Error != nil {
 			t.Fatal(tx.Error)

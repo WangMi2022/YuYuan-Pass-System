@@ -13,6 +13,7 @@ import (
 var (
 	ErrPersonalOwnerUnverified          = errors.New("当前账号的租户及主部门归属未验证")
 	ErrPersonalWriteTransactionRequired = errors.New("个人写入范围需要现有 PostgreSQL 事务")
+	ErrPersonalReadTransactionRequired  = errors.New("个人读取范围需要现有 PostgreSQL REPEATABLE READ READ ONLY 事务")
 	ErrInvalidPersonalScope             = errors.New("个人数据范围无效或不属于当前事务")
 )
 
@@ -54,21 +55,41 @@ func (s PersonalScope) Restrict(db *gorm.DB) (*gorm.DB, error) {
 // commits or rolls back. It neither starts/commits a transaction nor migrates,
 // assigns, or caches ownership; no role can widen this personal scope.
 func ResolvePersonalWrite(ctx context.Context, db *gorm.DB, userID uint) (PersonalScope, error) {
+	return resolvePersonal(ctx, db, userID, false)
+}
+
+// ResolvePersonalRead verifies the actor in the caller's existing REPEATABLE READ
+// READ ONLY PostgreSQL transaction. Reads use that same snapshot without locking
+// ownership rows: a concurrent revocation affects the next transaction, not the
+// snapshot already in progress. This function never upgrades transaction modes.
+func ResolvePersonalRead(ctx context.Context, db *gorm.DB, userID uint) (PersonalScope, error) {
+	return resolvePersonal(ctx, db, userID, true)
+}
+
+func resolvePersonal(ctx context.Context, db *gorm.DB, userID uint, readOnly bool) (PersonalScope, error) {
 	if userID == 0 || uint64(userID) > math.MaxInt64 {
 		return PersonalScope{}, ErrPersonalOwnerUnverified
 	}
+	required := ErrPersonalWriteTransactionRequired
+	if readOnly {
+		required = ErrPersonalReadTransactionRequired
+	}
 	tx := personalSQLTx(db)
 	if tx == nil || db.Dialector == nil || db.Dialector.Name() != "postgres" {
-		return PersonalScope{}, ErrPersonalWriteTransactionRequired
+		return PersonalScope{}, required
 	}
 	if db.Error != nil {
 		return PersonalScope{}, db.Error
 	}
-	var origin bool
-	if err := tx.QueryRowContext(ctx, `SELECT current_setting('session_replication_role') = 'origin'`).Scan(&origin); err != nil {
+	var replicationRole, isolation, mode string
+	if err := tx.QueryRowContext(ctx, `SELECT current_setting('session_replication_role'),
+		current_setting('transaction_isolation'), current_setting('transaction_read_only')`).Scan(&replicationRole, &isolation, &mode); err != nil {
 		return PersonalScope{}, err
 	}
-	if !origin {
+	if readOnly && (isolation != "repeatable read" || mode != "on") {
+		return PersonalScope{}, ErrPersonalReadTransactionRequired
+	}
+	if replicationRole != "origin" {
 		return PersonalScope{}, ErrPersonalOwnerUnverified
 	}
 	for _, query := range []string{
@@ -81,7 +102,7 @@ func ResolvePersonalWrite(ctx context.Context, db *gorm.DB, userID uint) (Person
 		}
 	}
 	var tenantID, departmentID int64
-	err := tx.QueryRowContext(ctx, `SELECT u.tenant_id, u.primary_department_id
+	query := `SELECT u.tenant_id, u.primary_department_id
 		FROM sys_users u
 		JOIN sys_tenants t ON t.id = u.tenant_id
 		JOIN sys_departments d ON d.id = u.primary_department_id AND d.tenant_id = u.tenant_id
@@ -90,8 +111,11 @@ func ResolvePersonalWrite(ctx context.Context, db *gorm.DB, userID uint) (Person
 		WHERE u.id = $1 AND u.deleted_at IS NULL AND u.enable = 1
 			AND u.tenant_id > 0 AND u.primary_department_id > 0
 			AND t.status = 'active' AND d.status = 'active'
-			AND (SELECT count(*) FROM sys_user_departments p WHERE p.user_id = u.id AND p.is_primary) = 1
-		FOR SHARE OF u, t, d, m`, userID).Scan(&tenantID, &departmentID)
+			AND (SELECT count(*) FROM sys_user_departments p WHERE p.user_id = u.id AND p.is_primary) = 1`
+	if !readOnly {
+		query += ` FOR SHARE OF u, t, d, m`
+	}
+	err := tx.QueryRowContext(ctx, query, userID).Scan(&tenantID, &departmentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PersonalScope{}, ErrPersonalOwnerUnverified
 	}

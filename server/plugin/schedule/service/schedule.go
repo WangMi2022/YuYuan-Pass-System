@@ -43,10 +43,7 @@ func (s *workScheduleService) List(ctx context.Context, userID uint) ([]schedule
 		return nil, errors.New("用户未登录")
 	}
 
-	var schedules []model.WorkSchedule
-	err := ownedScheduleQuery(global.MAA_DB.WithContext(ctx), userID).
-		Order("schedule_date ASC, schedule_time ASC, id ASC").
-		Find(&schedules).Error
+	schedules, err := loadCalendarSchedules(global.MAA_DB.WithContext(ctx), userID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -71,11 +68,8 @@ func (s *workScheduleService) ListOccurrences(ctx context.Context, userID uint, 
 		return nil, errors.New("开始日期不能晚于结束日期")
 	}
 
-	var schedules []model.WorkSchedule
-	if err := ownedScheduleQuery(global.MAA_DB.WithContext(ctx), userID).
-		Where("schedule_date <= ?", to.Format("2006-01-02")).
-		Order("schedule_date ASC, schedule_time ASC, id ASC").
-		Find(&schedules).Error; err != nil {
+	schedules, err := loadCalendarSchedules(global.MAA_DB.WithContext(ctx), userID, to.Format("2006-01-02"))
+	if err != nil {
 		return nil, err
 	}
 

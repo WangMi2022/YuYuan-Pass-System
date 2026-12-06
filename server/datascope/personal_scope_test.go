@@ -217,6 +217,10 @@ func TestPersonalScopePostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("personal reads use a verified read-only snapshot", func(t *testing.T) {
+		verifyPersonalRead(t, ctx, orm, cfg)
+	})
+
 	t.Run("ownership rows remain locked until the caller ends the transaction", func(t *testing.T) {
 		tx := begin(t)
 		if _, err := datascope.ResolvePersonalWrite(ctx, tx, 7); err != nil {
