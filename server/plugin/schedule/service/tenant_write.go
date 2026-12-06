@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/WangMi2022/mit-assets-admin/server/datascope"
 	"github.com/WangMi2022/mit-assets-admin/server/plugin/schedule/model"
@@ -95,7 +96,14 @@ type tenantReminderInsert struct {
 	TenantID sql.NullInt64 `gorm:"column:tenant_id"`
 }
 
-func createDueScheduleReminder(db *gorm.DB, reminder *model.WorkScheduleNotification, tenantWrite bool) (bool, error) {
+// This read projection includes the additive column without making it part of
+// the legacy ORM model or its migrations. QueryFields keeps its shape fixed.
+type tenantReminderSource struct {
+	model.WorkSchedule
+	TenantID sql.NullInt64 `gorm:"column:tenant_id"`
+}
+
+func createDueScheduleReminder(db *gorm.DB, reminder *model.WorkScheduleNotification, tenantWrite bool, now time.Time) (bool, error) {
 	dedupe := clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}, {Name: "schedule_id"}, {Name: "occurrence_at"}},
 		DoNothing: true,
@@ -105,24 +113,37 @@ func createDueScheduleReminder(db *gorm.DB, reminder *model.WorkScheduleNotifica
 		return result.RowsAffected > 0, result.Error
 	}
 
-	// The scan is not the authority: recheck the exact parent inside the same
-	// transaction as the insert. A legacy NULL remains NULL even for a user
-	// with a verified current organization.
-	var tenantID sql.NullInt64
-	err := db.Statement.ConnPool.QueryRowContext(db.Statement.Context, `
-		SELECT tenant_id FROM work_schedules
-		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-		FOR SHARE`, reminder.ScheduleID, reminder.UserID).Scan(&tenantID)
-	if errors.Is(err, sql.ErrNoRows) {
+	// The scan only identifies candidates. Lock and reload the exact active
+	// parent before deriving content, occurrence and nullable tenant together.
+	// Keep this SHARE lock until the same transaction commits the insertion.
+	var source tenantReminderSource
+	err := db.Session(&gorm.Session{QueryFields: true}).
+		Where("work_schedules.id = ? AND work_schedules.user_id = ?", reminder.ScheduleID, reminder.UserID).
+		Clauses(clause.Locking{Strength: "SHARE"}).First(&source).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if tenantID.Valid && tenantID.Int64 <= 0 {
+	if source.TenantID.Valid && source.TenantID.Int64 <= 0 {
 		return false, errors.New("父日程租户归属无效")
 	}
-	row := tenantReminderInsert{WorkScheduleNotification: *reminder, TenantID: tenantID}
+	day := startOfDay(now)
+	occurrence, due := occurrenceAt(source.WorkSchedule, day)
+	if !due || occurrence.Before(day) || occurrence.After(now) {
+		return false, nil
+	}
+	*reminder = model.WorkScheduleNotification{
+		UserID:       source.UserID,
+		ScheduleID:   source.ID,
+		OccurrenceAt: occurrence,
+		Title:        source.Title,
+		Content:      reminderContent(source.WorkSchedule),
+	}
+	// Historical NULL ownership remains unknown even for a currently verified
+	// member; the global worker inherits only the locked parent's assignment.
+	row := tenantReminderInsert{WorkScheduleNotification: *reminder, TenantID: source.TenantID}
 	result := db.Table(reminder.TableName()).Clauses(dedupe).Create(&row)
 	*reminder = row.WorkScheduleNotification
 	return result.RowsAffected > 0, result.Error

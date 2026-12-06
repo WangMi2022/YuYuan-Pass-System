@@ -393,4 +393,7 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 			t.Fatalf("persisted reminders = %d, error = %v; want complete rollback", count, err)
 		}
 	})
+	t.Run("reminders recheck the current parent after waiting", func(t *testing.T) {
+		verifyTenantReminderRecheck(t, ctx, db, cfg)
+	})
 }

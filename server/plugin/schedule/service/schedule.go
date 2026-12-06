@@ -396,7 +396,7 @@ func scanDueNotifications(db *gorm.DB, now time.Time, tenantWrite bool) ([]model
 				Title:        schedule.Title,
 				Content:      reminderContent(schedule),
 			}
-			inserted, err := createDueScheduleReminder(db, &notification, tenantWrite)
+			inserted, err := createDueScheduleReminder(db, &notification, tenantWrite, now)
 			if err != nil {
 				return created, err
 			}
