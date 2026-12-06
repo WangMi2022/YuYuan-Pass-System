@@ -47,7 +47,7 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 		SET search_path = scope_schedule_dual_write;
 		CREATE TABLE sys_users (id bigint PRIMARY KEY, deleted_at timestamptz, enable integer NOT NULL);
 		CREATE TABLE sys_authorities (authority_id bigint PRIMARY KEY, deleted_at timestamptz);
-		INSERT INTO sys_users (id, enable) VALUES (1, 1);`)
+		INSERT INTO sys_users (id, enable) VALUES (1, 1), (2, 1);`)
 	orm, err := gorm.Open(gormpostgres.New(gormpostgres.Config{Conn: db}), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -70,8 +70,61 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 
 	payload := scheduleRequest.WorkScheduleUpsert{Title: "fixture", Date: "2030-01-04", Time: "09:15", Type: "task"}
 	t.Setenv("MAA_SCHEDULE_TENANT_DUAL_WRITE", "")
-	if _, err := WorkSchedule.Create(ctx, 1, payload); err != nil {
+	legacy, err := WorkSchedule.Create(ctx, 1, payload)
+	if err != nil {
 		t.Fatalf("legacy create on unexpanded schema: %v", err)
+	}
+	peer, err := WorkSchedule.Create(ctx, 2, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := WorkSchedule.Create(ctx, 1, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WorkSchedule.Delete(ctx, 1, archived.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Exercise the same calendar paths on the one pooled connection before
+	// and after expansion, including reads inside and after Update's transaction.
+	checkLegacyCalendar := func(t *testing.T, title, nextTitle string) {
+		t.Helper()
+		rows, err := WorkSchedule.List(ctx, 1)
+		if err != nil || len(rows) != 1 || rows[0].ID != legacy.ID || rows[0].Title != title {
+			t.Errorf("calendar list: want only the caller's active schedule; got %+v, error %v", rows, err)
+		}
+		day := time.Date(2030, time.January, 4, 0, 0, 0, 0, time.Local)
+		occurrences, err := WorkSchedule.ListOccurrences(ctx, 1, day, day)
+		if err != nil || len(occurrences) != 1 || occurrences[0].ID != legacy.ID || occurrences[0].Title != title || occurrences[0].Date != payload.Date || occurrences[0].Time != payload.Time {
+			t.Errorf("calendar occurrences: want only the caller's active occurrence; got %+v, error %v", occurrences, err)
+		}
+		update := payload
+		update.ID, update.Title = legacy.ID, nextTitle
+		updated, err := WorkSchedule.Update(ctx, 1, update)
+		if err != nil || updated.ID != legacy.ID || updated.Title != nextTitle {
+			t.Errorf("calendar update: want the updated schedule; got %+v, error %v", updated, err)
+		}
+		for _, id := range []uint{peer.ID, archived.ID} {
+			update.ID = id
+			if _, err := WorkSchedule.Update(ctx, 1, update); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Errorf("calendar update accepted an unavailable schedule %d: %v", id, err)
+			}
+		}
+	}
+	calendarBackend := func(t *testing.T) int {
+		t.Helper()
+		var pid int
+		if err := db.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		return pid
+	}
+	backendPID := calendarBackend(t)
+	if !t.Run("legacy calendar before tenant expansion", func(t *testing.T) {
+		checkLegacyCalendar(t, payload.Title, "updated before expansion")
+	}) {
+		return
 	}
 	if _, err := datascope.Bootstrap(ctx, db, "maa_datascope_test"); err != nil {
 		t.Fatal(err)
@@ -79,6 +132,15 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 	if _, err := datascope.ExpandSchedule(ctx, db, "maa_datascope_test"); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("legacy calendar after tenant expansion on the same connection", func(t *testing.T) {
+		if pid := calendarBackend(t); pid != backendPID {
+			t.Fatalf("calendar backend changed after expansion: %d -> %d", backendPID, pid)
+		}
+		checkLegacyCalendar(t, "updated before expansion", "updated after expansion")
+		if pid := calendarBackend(t); pid != backendPID {
+			t.Fatalf("calendar backend changed during verification: %d -> %d", backendPID, pid)
+		}
+	})
 
 	t.Run("inbox listing does not require reading the added tenant column", func(t *testing.T) {
 		tx := orm.WithContext(ctx).Begin()

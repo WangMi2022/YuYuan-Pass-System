@@ -31,14 +31,20 @@ type workScheduleService struct{}
 
 var reminderWorkerOnce sync.Once
 
+func ownedScheduleQuery(db *gorm.DB, userID uint) *gorm.DB {
+	// Project the model rather than SELECT * so additive tenant columns don't
+	// change the shape of cached queries or require extra column read grants.
+	return db.Session(&gorm.Session{QueryFields: true}).
+		Model(&model.WorkSchedule{}).Where("user_id = ?", userID)
+}
+
 func (s *workScheduleService) List(ctx context.Context, userID uint) ([]scheduleResponse.WorkSchedule, error) {
 	if userID == 0 {
 		return nil, errors.New("用户未登录")
 	}
 
 	var schedules []model.WorkSchedule
-	err := global.MAA_DB.WithContext(ctx).
-		Where("user_id = ?", userID).
+	err := ownedScheduleQuery(global.MAA_DB.WithContext(ctx), userID).
 		Order("schedule_date ASC, schedule_time ASC, id ASC").
 		Find(&schedules).Error
 	if err != nil {
@@ -66,8 +72,8 @@ func (s *workScheduleService) ListOccurrences(ctx context.Context, userID uint, 
 	}
 
 	var schedules []model.WorkSchedule
-	if err := global.MAA_DB.WithContext(ctx).
-		Where("user_id = ? AND schedule_date <= ?", userID, to.Format("2006-01-02")).
+	if err := ownedScheduleQuery(global.MAA_DB.WithContext(ctx), userID).
+		Where("schedule_date <= ?", to.Format("2006-01-02")).
 		Order("schedule_date ASC, schedule_time ASC, id ASC").
 		Find(&schedules).Error; err != nil {
 		return nil, err
@@ -119,7 +125,7 @@ func (s *workScheduleService) Update(ctx context.Context, userID uint, payload s
 	db := global.MAA_DB.WithContext(ctx)
 	var schedule model.WorkSchedule
 	if err = db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND user_id = ?", payload.ID, userID).First(&schedule).Error; err != nil {
+		if err := ownedScheduleQuery(tx, userID).Where("id = ?", payload.ID).First(&schedule).Error; err != nil {
 			return err
 		}
 		updated.ID = schedule.ID
@@ -137,7 +143,7 @@ func (s *workScheduleService) Update(ctx context.Context, userID uint, payload s
 	}); err != nil {
 		return scheduleResponse.WorkSchedule{}, err
 	}
-	if err = db.Where("id = ? AND user_id = ?", schedule.ID, userID).First(&schedule).Error; err != nil {
+	if err = ownedScheduleQuery(db, userID).Where("id = ?", schedule.ID).First(&schedule).Error; err != nil {
 		return scheduleResponse.WorkSchedule{}, err
 	}
 	return toScheduleResponse(schedule), nil
