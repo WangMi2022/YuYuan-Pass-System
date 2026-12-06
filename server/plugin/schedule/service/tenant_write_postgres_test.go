@@ -121,9 +121,61 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 		return pid
 	}
 	backendPID := calendarBackend(t)
+	checkReminderScan := func(t *testing.T) {
+		t.Helper()
+		tx := orm.WithContext(ctx).Begin()
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		defer tx.Rollback()
+		var pid int
+		if err := tx.Raw("SELECT pg_backend_pid()").Scan(&pid).Error; err != nil || pid != backendPID {
+			t.Fatalf("reminder scan needs the pre-expansion backend %d; got %d, error %v", backendPID, pid, err)
+		}
+		current := global.MAA_DB
+		global.MAA_DB = tx
+		defer func() { global.MAA_DB = current }()
+
+		// These rows are rolled back after each pass. The global scan must
+		// still serve both recipients, exclude unavailable dates/parents,
+		// and retain its occurrence-key deduplication after tenant expansion.
+		parents := []model.WorkSchedule{
+			{UserID: 1, ClientKey: "scan-owner", Title: "owner due", ScheduleDate: "2030-01-03", ScheduleTime: "09:15", Type: "task"},
+			{UserID: 2, ClientKey: "scan-peer", Title: "peer due", ScheduleDate: "2030-01-03", ScheduleTime: "09:15", Type: "task"},
+			{UserID: 1, ClientKey: "scan-deleted", Title: "deleted", ScheduleDate: "2030-01-03", ScheduleTime: "09:15", Type: "task"},
+			{UserID: 2, ClientKey: "scan-future", Title: "not due", ScheduleDate: "2030-01-03", ScheduleTime: "12:00", Type: "task"},
+			{UserID: 1, ClientKey: "scan-yesterday", Title: "yesterday", ScheduleDate: "2030-01-02", ScheduleTime: "09:15", Type: "task"},
+		}
+		if err := tx.Create(&parents).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Delete(&parents[2]).Error; err != nil {
+			t.Fatal(err)
+		}
+		now := time.Date(2030, time.January, 3, 10, 0, 0, 0, time.Local)
+		reminders, err := WorkSchedule.ScanDueNotifications(ctx, now)
+		if err != nil || len(reminders) != 2 {
+			t.Fatalf("global scan: want two due reminders; got %d, error %v", len(reminders), err)
+		}
+		want := map[uint]uint{parents[0].ID: 1, parents[1].ID: 2}
+		for _, reminder := range reminders {
+			recipient, ok := want[reminder.ScheduleID]
+			if !ok || reminder.UserID != recipient || !reminder.OccurrenceAt.Equal(now.Add(-45*time.Minute)) {
+				t.Fatalf("unexpected reminder recipient, parent or occurrence: %+v", reminder)
+			}
+			delete(want, reminder.ScheduleID)
+			assertScheduleInbox(t, recipient, 12, 1, reminder.ID)
+		}
+		if retry, err := WorkSchedule.ScanDueNotifications(ctx, now); err != nil || len(retry) != 0 {
+			t.Fatalf("retry: want no duplicate reminders; got %d, error %v", len(retry), err)
+		}
+	}
 	if !t.Run("legacy calendar before tenant expansion", func(t *testing.T) {
 		checkLegacyCalendar(t, payload.Title, "updated before expansion")
 	}) {
+		return
+	}
+	if !t.Run("global reminder scan before tenant expansion", checkReminderScan) {
 		return
 	}
 	if _, err := datascope.Bootstrap(ctx, db, "maa_datascope_test"); err != nil {
@@ -139,6 +191,13 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 		checkLegacyCalendar(t, "updated before expansion", "updated after expansion")
 		if pid := calendarBackend(t); pid != backendPID {
 			t.Fatalf("calendar backend changed during verification: %d -> %d", backendPID, pid)
+		}
+	})
+
+	t.Run("global reminder scan after tenant expansion on the same connection", func(t *testing.T) {
+		checkReminderScan(t)
+		if pid := calendarBackend(t); pid != backendPID {
+			t.Fatalf("reminder backend changed during verification: %d -> %d", backendPID, pid)
 		}
 	})
 

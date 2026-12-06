@@ -331,7 +331,8 @@ func scanDueNotifications(db *gorm.DB, now time.Time, tenantWrite bool) ([]model
 	endDate := now.Format("2006-01-02")
 
 	var schedules []model.WorkSchedule
-	query := db.Where("schedule_date <= ?", endDate)
+	// Keep the global scan's cached result shape stable across tenant expansion.
+	query := db.Session(&gorm.Session{QueryFields: true}).Where("schedule_date <= ?", endDate)
 	if tenantWrite {
 		// Concurrent atomic scans must compete for occurrence keys in the
 		// same order so neither holds a later key while waiting for an earlier one.
