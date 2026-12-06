@@ -76,7 +76,49 @@ func ExpandSchedule(ctx context.Context, db *sql.DB, expectedDatabase string) (S
 	return ScheduleExpansionResult{SchemaName: schema, TenantSchema: state, Applied: true}, nil
 }
 
-func checkScheduleExpansionTarget(ctx context.Context, tx *sql.Tx, schema string) (string, error) {
+type scheduleCatalogQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+type scheduleWriteTx interface {
+	scheduleCatalogQuerier
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// PrepareScheduleTenantWrite checks the expand-only contract in the caller's
+// existing PostgreSQL transaction, without changing schema or reading records.
+// Take write-compatible table locks before row locks or catalog inspection.
+func PrepareScheduleTenantWrite(ctx context.Context, tx scheduleWriteTx) error {
+	var schema, replicationRole string
+	if err := tx.QueryRowContext(ctx, `SELECT current_schema(), current_setting('session_replication_role')`).Scan(&schema, &replicationRole); err != nil {
+		return err
+	}
+	if replicationRole != "origin" {
+		return fmt.Errorf("%w: schedule_dual_write_requires_origin_session", ErrUnsafeScheduleExpansion)
+	}
+	// ROW EXCLUSIVE blocks trigger changes and backfill before a writer can
+	// lock parent rows, but is compatible with ordinary concurrent inserts.
+	for _, statement := range []string{
+		`SET LOCAL lock_timeout = '3s'`,
+		`SET LOCAL row_security = off`,
+		`LOCK TABLE sys_tenants, sys_departments, sys_user_departments IN ACCESS SHARE MODE`,
+		`LOCK TABLE sys_users, work_schedules, work_schedule_notifications IN ROW EXCLUSIVE MODE`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	state, err := checkScheduleExpansionTarget(ctx, tx, schema)
+	if err != nil {
+		return err
+	}
+	if state != "expanded" {
+		return fmt.Errorf("%w: schedule_tenant_schema_not_expanded", ErrUnsafeScheduleExpansion)
+	}
+	return nil
+}
+
+func checkScheduleExpansionTarget(ctx context.Context, tx scheduleCatalogQuerier, schema string) (string, error) {
 	shape, err := inspectScheduleShape(ctx, tx, schema)
 	if err != nil {
 		return "", err
@@ -102,7 +144,7 @@ func checkScheduleExpansionTarget(ctx context.Context, tx *sql.Tx, schema string
 	return state, nil
 }
 
-func inspectScheduleTenantStructure(ctx context.Context, tx *sql.Tx) (state string, legacyKeysNotNull bool, err error) {
+func inspectScheduleTenantStructure(ctx context.Context, tx scheduleCatalogQuerier) (state string, legacyKeysNotNull bool, err error) {
 	err = tx.QueryRowContext(ctx, scheduleExpansionStateSQL).Scan(&state, &legacyKeysNotNull)
 	return
 }

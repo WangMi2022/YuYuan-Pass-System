@@ -106,7 +106,7 @@ type schedulePlanShape struct {
 	organizationComplete bool
 }
 
-func inspectScheduleShape(ctx context.Context, tx *sql.Tx, schema string) (schedulePlanShape, error) {
+func inspectScheduleShape(ctx context.Context, tx scheduleCatalogQuerier, schema string) (schedulePlanShape, error) {
 	// A present table with only the expected columns is not necessarily safe to
 	// count. Every lookup key also needs an enforced single-column primary key.
 	// Ordinary inheritance can bypass parent uniqueness and foreign keys;

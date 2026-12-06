@@ -100,7 +100,7 @@ func (s *workScheduleService) Create(ctx context.Context, userID uint, payload s
 	if schedule.ClientKey == "" {
 		schedule.ClientKey = "server-" + uuid.NewString()
 	}
-	if err = global.MAA_DB.WithContext(ctx).Create(&schedule).Error; err != nil {
+	if err = createScheduleRecord(global.MAA_DB.WithContext(ctx), &schedule); err != nil {
 		return scheduleResponse.WorkSchedule{}, err
 	}
 	return toScheduleResponse(schedule), nil
@@ -167,7 +167,9 @@ func clearScheduleNotifications(db *gorm.DB, userID, scheduleID uint) error {
 }
 
 // ImportLegacy creates entries from the browser-only calendar exactly once per
-// client key. Existing server entries are deliberately never overwritten.
+// client key. Existing server entries are deliberately never overwritten. The
+// authenticated importer does not prove the original tenant of browser data;
+// keep these rows unassigned even when new schedules use tenant dual writes.
 func (s *workScheduleService) ImportLegacy(ctx context.Context, userID uint, payload scheduleRequest.LegacyScheduleImport) (int, error) {
 	if userID == 0 {
 		return 0, errors.New("用户未登录")
@@ -286,14 +288,36 @@ func (s *workScheduleService) MarkAllNotificationsRead(ctx context.Context, user
 // ScanDueNotifications records due occurrences from the start of the current
 // day. The database unique index prevents duplicates across repeated scans.
 func (s *workScheduleService) ScanDueNotifications(ctx context.Context, now time.Time) ([]model.WorkScheduleNotification, error) {
+	db := global.MAA_DB.WithContext(ctx)
+	if !scheduleTenantDualWriteEnabled() {
+		return scanDueNotifications(db, now, false)
+	}
+	var created []model.WorkScheduleNotification
+	err := withinScheduleTenantWrite(db, func(tx *gorm.DB) error {
+		var err error
+		created, err = scanDueNotifications(tx, now, true)
+		return err
+	})
+	if err != nil {
+		// The caller must not send notifications from a rolled-back scan.
+		return nil, err
+	}
+	return created, nil
+}
+
+func scanDueNotifications(db *gorm.DB, now time.Time, tenantWrite bool) ([]model.WorkScheduleNotification, error) {
 	now = now.In(time.Local)
 	windowStart := startOfDay(now)
 	endDate := now.Format("2006-01-02")
 
 	var schedules []model.WorkSchedule
-	if err := global.MAA_DB.WithContext(ctx).
-		Where("schedule_date <= ?", endDate).
-		Find(&schedules).Error; err != nil {
+	query := db.Where("schedule_date <= ?", endDate)
+	if tenantWrite {
+		// Concurrent atomic scans must compete for occurrence keys in the
+		// same order so neither holds a later key while waiting for an earlier one.
+		query = query.Order("id ASC")
+	}
+	if err := query.Find(&schedules).Error; err != nil {
 		return nil, err
 	}
 
@@ -311,14 +335,11 @@ func (s *workScheduleService) ScanDueNotifications(ctx context.Context, now time
 				Title:        schedule.Title,
 				Content:      reminderContent(schedule),
 			}
-			result := global.MAA_DB.WithContext(ctx).Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "user_id"}, {Name: "schedule_id"}, {Name: "occurrence_at"}},
-				DoNothing: true,
-			}).Create(&notification)
-			if result.Error != nil {
-				return created, result.Error
+			inserted, err := createDueScheduleReminder(db, &notification, tenantWrite)
+			if err != nil {
+				return created, err
 			}
-			if result.RowsAffected > 0 {
+			if inserted {
 				created = append(created, notification)
 			}
 		}
