@@ -24,10 +24,13 @@ type ScheduleBackfillResult struct {
 
 // backfillSchedule applies at most one batch, filling parents before reminders.
 // All candidate checks and both updates use the same write fence, not an older plan.
-func backfillSchedule(ctx context.Context, db *sql.DB, expectedDatabase, expectedSchema string, batchSize int) (ScheduleBackfillResult, error) {
+func backfillSchedule(ctx context.Context, db *sql.DB, expectedDatabase, expectedSchema string, batchSize int, evidence scheduleEvidence) (ScheduleBackfillResult, error) {
 	var result ScheduleBackfillResult
 	if batchSize < 1 || batchSize > maxScheduleBackfillBatch {
 		return result, ErrScheduleBackfillBatch
+	}
+	if evidence.rowsJSON == "" {
+		return result, ErrScheduleEvidenceRequired
 	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
@@ -43,6 +46,9 @@ func backfillSchedule(ctx context.Context, db *sql.DB, expectedDatabase, expecte
 	}
 	if schema != expectedSchema {
 		return result, ErrSchemaMismatch
+	}
+	if err := evidence.validateTarget(database, schema); err != nil {
+		return result, err
 	}
 	if err := lockDataScopeMigration(ctx, tx); err != nil {
 		return result, err
@@ -81,13 +87,13 @@ func backfillSchedule(ctx context.Context, db *sql.DB, expectedDatabase, expecte
 	}
 
 	rowsSQL := scheduleRowsSQL(true, true, true)
-	schedules, err := fillScheduleCandidates(ctx, tx, rowsSQL, false, int64(batchSize))
+	schedules, err := fillScheduleCandidates(ctx, tx, rowsSQL, evidence, false, int64(batchSize))
 	if err != nil {
 		return result, err
 	}
 	var notifications int64
 	if remaining := int64(batchSize) - schedules; remaining > 0 {
-		notifications, err = fillScheduleCandidates(ctx, tx, rowsSQL, true, remaining)
+		notifications, err = fillScheduleCandidates(ctx, tx, rowsSQL, evidence, true, remaining)
 		if err != nil {
 			return result, err
 		}
@@ -145,7 +151,7 @@ func checkScheduleBackfillWrites(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func fillScheduleCandidates(ctx context.Context, tx *sql.Tx, rowsSQL string, notification bool, limit int64) (int64, error) {
+func fillScheduleCandidates(ctx context.Context, tx *sql.Tx, rowsSQL string, evidence scheduleEvidence, notification bool, limit int64) (int64, error) {
 	table := "work_schedules"
 	if notification {
 		table = "work_schedule_notifications"
@@ -168,8 +174,8 @@ func fillScheduleCandidates(ctx context.Context, tx *sql.Tx, rowsSQL string, not
 		) expected(rel, mode) JOIN held_locks l ON l.relation = expected.rel AND l.mode = expected.mode
 	), candidates AS (
 		SELECT record_id, expected_tenant_id FROM classified
-		WHERE (SELECT held FROM write_fence) AND notification = $2 AND backfill = 'candidate'
-		ORDER BY record_id LIMIT $3
+		WHERE (SELECT held FROM write_fence) AND notification = $3 AND backfill = 'candidate'
+		ORDER BY record_id LIMIT $4
 	), written AS (
 		UPDATE %s AS target SET tenant_id = c.expected_tenant_id FROM candidates c
 		WHERE target.id = c.record_id AND target.tenant_id IS NULL AND target.tableoid IN (
@@ -180,7 +186,7 @@ func fillScheduleCandidates(ctx context.Context, tx *sql.Tx, rowsSQL string, not
 	SELECT (SELECT held FROM write_fence), (SELECT count(*) FROM candidates), count(*), count(*) FILTER (WHERE NOT matched) FROM written`, table)
 	var fenceHeld bool
 	var candidates, written, mismatches int64
-	if err := tx.QueryRowContext(ctx, query, true, notification, limit).Scan(&fenceHeld, &candidates, &written, &mismatches); err != nil {
+	if err := tx.QueryRowContext(ctx, query, true, evidence.argument(), notification, limit).Scan(&fenceHeld, &candidates, &written, &mismatches); err != nil {
 		return 0, err
 	}
 	if !fenceHeld {

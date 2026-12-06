@@ -236,16 +236,39 @@ r = json.load(sys.stdin)["schedule"]
 assert r["tenantSchema"] == "expanded" and r["schedules"]["total"] == r["notifications"]["total"] == 1
 assert r["backfill"] == {
     "state": "available", "blockers": [],
+    "schedules": {"candidates": 0, "alreadyAssigned": 0, "blocked": {"historical_evidence_missing": 1}},
+    "notifications": {"candidates": 0, "alreadyAssigned": 0, "blocked": {"historical_evidence_missing": 1}},
+}, r
+print("Built CLI schedule backfill plan: current membership does not prove historical ownership")'
+
+write_schedule_evidence() {
+  local path=$1
+  shift
+  printf '%s\n' 'database,schema,schedule_id,user_id,tenant_id' "$@" | \
+    docker exec -i "$fixture" sh -ec 'umask 077; dd status=none of="$1"' sh "$path"
+}
+schedule_evidence=/tmp/schedule-evidence.csv
+write_schedule_evidence "$schedule_evidence" 'maa_datascope_test,schedule_expand_cli,10,1,1'
+plan_schedule_fixture() {
+  docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand.yaml --module schedule "$@"
+}
+expanded_plan=$(plan_schedule_fixture --schedule-evidence "$schedule_evidence")
+printf '%s\n' "$expanded_plan" | python3 -c '
+import json, sys
+b = json.load(sys.stdin)["schedule"]["backfill"]
+assert b == {
+    "state": "available", "blockers": [],
     "schedules": {"candidates": 1, "alreadyAssigned": 0, "blocked": {}},
     "notifications": {"candidates": 0, "alreadyAssigned": 0, "waitingForParent": 1, "blocked": {}},
-}, r
-print("Built CLI schedule backfill plan: reminder waits for its exact parent to be filled")'
+}, b
+print("Built CLI schedule backfill plan: matching evidence enables the exact parent and its reminders")'
 
 backfill_schedule() {
   local size=$1
   shift
   docker exec "$fixture" /maa-verify/maa-server data-scope backfill-schedule --config /tmp/expand.yaml \
-    --expect-db maa_datascope_test --expect-schema schedule_expand_cli --batch-size "$size" --confirm-schedule-backfill "$@"
+    --expect-db maa_datascope_test --expect-schema schedule_expand_cli --batch-size "$size" \
+    --schedule-evidence "$schedule_evidence" --confirm-schedule-backfill "$@"
 }
 expect_backfill_error() {
   local reason=$1 report
@@ -269,6 +292,28 @@ assert r == {"schemaName": "schedule_expand_cli", "batchSize": size, "schedulesU
 }
 expect_backfill_error '连接的数据库与 --expect-db 不一致' 1 --expect-db wrong_fixture
 expect_backfill_error '连接的 schema 与 --expect-schema 不一致' 1 --expect-schema wrong_fixture
+expect_backfill_error '必须提供 --schedule-evidence' 2 --schedule-evidence=
+wrong_evidence=/tmp/wrong-evidence.csv
+for triple in '10,2,1' '10,1,2'; do
+  write_schedule_evidence "$wrong_evidence" "maa_datascope_test,schedule_expand_cli,$triple"
+  plan_schedule_fixture --schedule-evidence "$wrong_evidence" | python3 -c '
+import json, sys
+b = json.load(sys.stdin)["schedule"]["backfill"]
+for table in ("schedules", "notifications"):
+    assert b[table] == {"candidates":0,"alreadyAssigned":0,"blocked":{"historical_evidence_mismatch":1}}, b'
+  backfill_schedule 2 --schedule-evidence "$wrong_evidence" | assert_backfill_batch 2 0 0
+done
+for target in 'wrong_database,schedule_expand_cli' 'maa_datascope_test,wrong_schema'; do
+  write_schedule_evidence "$wrong_evidence" "$target,10,1,1"
+  expect_backfill_error '日程证据与目标数据库或 schema 不一致' 2 --schedule-evidence "$wrong_evidence"
+  if wrong_plan=$(plan_schedule_fixture --schedule-evidence "$wrong_evidence" 2>"$scratch/evidence.err"); then
+    printf 'Historical evidence for another target was accepted\n' >&2
+    exit 1
+  fi
+  test -z "$wrong_plan"
+  python3 -c 'from pathlib import Path; import sys; assert "日程证据与目标数据库或 schema 不一致" in Path(sys.argv[1]).read_text()' "$scratch/evidence.err"
+done
+printf 'Built CLI schedule backfill: absent, mismatched and wrong-target evidence never writes\n'
 # Hold an ordinary writer's table lock on a second connection until the
 # command's bounded lock wait has failed. No timing delay is needed.
 coproc fixture_lock { schedule_fixture_sql -XqAt; }
@@ -279,12 +324,13 @@ IFS= read -r -t 5 lock_status <&"${fixture_lock[0]}"
 expect_backfill_error 'SQLSTATE 55P03' 2
 printf 'ROLLBACK;\n\\q\n' >&"${fixture_lock[1]}"
 wait "$fixture_lock_pid"
-unchanged_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand.yaml --module schedule)
+unchanged_plan=$(plan_schedule_fixture --schedule-evidence "$schedule_evidence")
 [[ "$unchanged_plan" == "$expanded_plan" ]]
 printf 'Built CLI backfill-schedule: competing writer times out without changes\n'
-schedule_fixture_sql -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications DROP CONSTRAINT work_schedule_notifications_pkey'
+schedule_fixture_sql -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications DROP CONSTRAINT work_schedule_notifications_pkey; ALTER TABLE schedule_expand_cli.work_schedule_notifications RENAME COLUMN id TO fixture_id'
+[[ $(plan_schedule_fixture --schedule-evidence "$schedule_evidence") == "$expanded_plan" ]]
 expect_backfill_error stable_schedule_keys_required 1
-schedule_fixture_sql -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications ADD PRIMARY KEY (id)'
+schedule_fixture_sql -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications RENAME COLUMN fixture_id TO id; ALTER TABLE schedule_expand_cli.work_schedule_notifications ADD PRIMARY KEY (id)'
 schedule_fixture_sql <<'SQL'
 SET search_path = schedule_expand_cli;
 CREATE FUNCTION fixture_update_hook() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;
@@ -308,7 +354,7 @@ $$;
 ALTER TABLE work_schedule_notifications ADD CONSTRAINT fixture_parent_empty CHECK (fixture_parent_empty());
 SQL
 expect_backfill_error 'SQLSTATE 23514' 2
-rollback_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand.yaml --module schedule)
+rollback_plan=$(plan_schedule_fixture --schedule-evidence "$schedule_evidence")
 [[ "$rollback_plan" == "$expanded_plan" ]]
 schedule_fixture_sql <<'SQL'
 SET search_path = schedule_expand_cli;
@@ -322,6 +368,12 @@ backfill_schedule 2 | assert_backfill_batch 2 1 1
 printf 'Built CLI backfill-schedule: target/key/hook gates, revalidation and atomic parent/reminder batch\n'
 schedule_fixture_sql -c 'UPDATE schedule_expand_cli.work_schedule_notifications SET tenant_id = NULL; UPDATE schedule_expand_cli.work_schedules SET tenant_id = NULL'
 backfill_schedule 1 | assert_backfill_batch 1 1 0
+plan_schedule_fixture | python3 -c '
+import json, sys
+b = json.load(sys.stdin)["schedule"]["backfill"]
+assert b["schedules"] == {"candidates":0,"alreadyAssigned":1,"blocked":{}}, b
+assert b["notifications"] == {"candidates":0,"alreadyAssigned":0,"blocked":{"historical_evidence_missing":1}}, b
+print("Built CLI schedule backfill plan: a stored parent tenant does not substitute for evidence")'
 backfill_schedule 1 | assert_backfill_batch 1 0 1
 backfill_schedule 1 | assert_backfill_batch 1 0 0
 printf 'Built CLI backfill-schedule: total cap, parent before reminder, repeat no-op\n'
@@ -343,12 +395,12 @@ INSERT INTO sys_user_departments (tenant_id, user_id, department_id, is_primary)
 UPDATE work_schedules SET tenant_id = (SELECT tenant_id FROM sys_users WHERE id = 1) WHERE id = 10;
 INSERT INTO work_schedules (id, user_id, deleted_at, tenant_id) VALUES
     (11, 1, NULL, NULL), (12, 2, NULL, (SELECT tenant_id FROM sys_users WHERE id = 2)),
-    (13, 4, NULL, NULL), (14, 1, CURRENT_TIMESTAMP, NULL), (16, 5, NULL, NULL);
+    (13, 4, NULL, NULL), (14, 1, CURRENT_TIMESTAMP, NULL), (16, 5, NULL, NULL), (17, 1, NULL, NULL);
 INSERT INTO work_schedule_notifications (id, schedule_id, user_id, deleted_at, tenant_id) VALUES
     (21, 10, 1, NULL, (SELECT tenant_id FROM sys_users WHERE id = 1)),
     (22, 12, 2, NULL, NULL), (23, 10, 3, NULL, NULL), (24, 11, 1, NULL, NULL),
     (25, 14, 1, NULL, NULL), (26, 10, 1, CURRENT_TIMESTAMP, NULL),
-    (27, 999, 1, NULL, NULL), (31, 13, 4, NULL, NULL), (32, 16, 5, NULL, NULL);
+    (27, 999, 1, NULL, NULL), (31, 13, 4, NULL, NULL), (32, 16, 5, NULL, NULL), (33, 17, 1, NULL, NULL);
 -- Simulate mismatched values left by a historical import into this disposable database.
 -- The resulting catalog shape is intact, so a rehearsal still has to flag row drift.
 BEGIN;
@@ -365,8 +417,15 @@ GRANT USAGE ON SCHEMA schedule_expand_cli TO maa_fixture_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA schedule_expand_cli TO maa_fixture_reader;
 SQL
 docker exec "$fixture" sh -ec 'umask 077; sed s/maa_fixture$/maa_fixture_reader/ /tmp/expand.yaml > /tmp/expand-reader.yaml'
+other_fixture_tenant=$(schedule_fixture_sql -XqAt -c "SELECT id FROM schedule_expand_cli.sys_tenants WHERE code = 'other'")
+write_schedule_evidence "$schedule_evidence" \
+  'maa_datascope_test,schedule_expand_cli,10,1,1' \
+  'maa_datascope_test,schedule_expand_cli,11,1,1' \
+  "maa_datascope_test,schedule_expand_cli,12,2,$other_fixture_tenant" \
+  'maa_datascope_test,schedule_expand_cli,14,1,1'
 rehearse_schedule() {
-  docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand-reader.yaml --module schedule
+  docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand-reader.yaml --module schedule \
+    --schedule-evidence "$schedule_evidence"
 }
 rehearsal=$(rehearse_schedule)
 printf '%s\n' "$rehearsal" | python3 -c '
@@ -378,11 +437,11 @@ backfill = schedule["backfill"]
 assert backfill == {
     "state": "available", "blockers": [],
     "schedules": {"candidates": 1, "alreadyAssigned": 2, "blocked": {
-        "inactive_user": 1, "tenant_mismatch": 1, "unassigned_organization": 1,
+        "inactive_user": 1, "tenant_mismatch": 1, "unassigned_organization": 1, "historical_evidence_missing": 1,
     }},
     "notifications": {"candidates": 2, "alreadyAssigned": 1, "waitingForParent": 1, "blocked": {
         "owner_mismatch": 1, "deleted_schedule": 1, "missing_schedule": 1, "inactive_user": 1,
-        "tenant_mismatch": 1, "parent_tenant_mismatch": 2, "unassigned_organization": 1,
+        "tenant_mismatch": 1, "parent_tenant_mismatch": 2, "unassigned_organization": 1, "historical_evidence_missing": 1,
     }},
 }, schedule
 for table in ("schedules", "notifications"):
@@ -398,11 +457,11 @@ rehearse_schedule | python3 -c '
 import json, sys
 b = json.load(sys.stdin)["schedule"]["backfill"]
 assert b["schedules"] == {"candidates": 0, "alreadyAssigned": 3, "blocked": {
-    "inactive_user": 1, "tenant_mismatch": 1, "unassigned_organization": 1,
+    "inactive_user": 1, "tenant_mismatch": 1, "unassigned_organization": 1, "historical_evidence_missing": 1,
 }}, b
 assert b["notifications"] == {"candidates": 0, "alreadyAssigned": 5, "blocked": {
     "owner_mismatch": 1, "deleted_schedule": 1, "missing_schedule": 1, "inactive_user": 1,
-    "tenant_mismatch": 1, "parent_tenant_mismatch": 1, "unassigned_organization": 1,
+    "tenant_mismatch": 1, "parent_tenant_mismatch": 1, "unassigned_organization": 1, "historical_evidence_missing": 1,
 }}, b
 print("Built CLI backfill-schedule: mixed candidates filled; mismatched and unverified rows untouched")'
 

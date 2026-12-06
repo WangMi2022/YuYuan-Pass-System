@@ -155,7 +155,7 @@ func inspectScheduleShape(ctx context.Context, tx scheduleCatalogQuerier, schema
 	return shape, nil
 }
 
-func inspectSchedule(ctx context.Context, tx *sql.Tx, state string, organizationReady bool) (*ScheduleReport, error) {
+func inspectSchedule(ctx context.Context, tx *sql.Tx, state string, organizationReady bool, evidence scheduleEvidence) (*ScheduleReport, error) {
 	if state != "available" {
 		return &ScheduleReport{Schema: state}, nil
 	}
@@ -187,7 +187,7 @@ func inspectSchedule(ctx context.Context, tx *sql.Tx, state string, organization
 		backfill.Schedules = &ScheduleBackfillCounts{Blocked: make(map[string]int64)}
 		backfill.Notifications = &ScheduleBackfillCounts{Blocked: make(map[string]int64)}
 	}
-	rows, err := tx.QueryContext(ctx, scheduleRowsSQL(organizationReady, canRehearse, false)+schedulePlanCountsSQL, canRehearse)
+	rows, err := tx.QueryContext(ctx, scheduleRowsSQL(organizationReady, canRehearse, false)+schedulePlanCountsSQL, canRehearse, evidence.argument())
 	if err != nil {
 		return nil, err
 	}

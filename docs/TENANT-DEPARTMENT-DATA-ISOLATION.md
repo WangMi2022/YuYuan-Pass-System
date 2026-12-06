@@ -205,15 +205,21 @@ PostgreSQL RLS 作为第二阶段防御：只有在应用过滤、迁移、连�
 - `total` 含软删行，`softDeleted` 单独统计；`verified` 和问题计数只包含未软删记录。未通过的条数为 `total - softDeleted - verified`。
 - `ownerIssues` 区分无效用户 ID（`invalid_user_id`）、用户不存在（`missing_user`）、用户软删（`deleted_user`）和账号未启用（`inactive_user`，含冻结账号）。组织结构未齐备时记为 `organization_unverified`；结构齐备后区分未分配组织（`unassigned_organization`）、缺少主部门成员关系（`missing_primary_membership`）、归属冲突（`conflicting_organization`）及租户或主部门停用（`inactive_organization`）。
 - `notifications.parentIssues` 区分无效日程 ID（`invalid_schedule_id`）、无对应日程（`missing_schedule`）、日程软删（`deleted_schedule`）及父子用户不一致（`owner_mismatch`）。必须是同一个用户，仅属于同一租户或部门仍不算匹配；同一提醒可以同时计入 `ownerIssues` 和 `parentIssues`。
-- `verified` 表示用户已启用、租户及主部门有效、主关系唯一且吻合；提醒还要求父日程有效并属于同一用户。它不表示业务表已回填归属，也不表示行级隔离已启用。报告不输出用户、日程或提醒的 ID 与内容。
+- `verified` 表示用户**当前**已启用、租户及主部门有效、主关系唯一且吻合；提醒还要求父日程有效并属于同一用户。它不证明历史所有权、业务表已回填或行级隔离已启用。报告不输出用户、日程或提醒的 ID 与内容。
 
 ##### 日程和提醒回填预演（只读）
 
 同一个 `plan --module schedule` 报告在 `schedule.backfill` 给出预演。仅在组织 `schema: ready` 且 `schedule.tenantSchema: expanded` 时计算回填数量。结构不齐备时，该节显示 `state: blocked` 和 `blockers`（`organization_not_ready`、`schedule_tenant_schema_not_expanded`），省略无法可靠计算的数量；日程表本身不可读时维持原来的 `schedule.schema` 状态。
 
-- `state: available` 只表示可以统计，不表示所有记录都通过。每条未软删记录只计入一个位置：`candidates`（空归属、验证通过）、`alreadyAssigned`（已填且正确）、`waitingForParent`（仅提醒）或按原因分组的 `blocked`。
-- 只从验证过的用户组织关系取目标租户，不用默认租户猜测。提醒只有在同一用户的有效父日程已填正确租户后才成为 `candidates`；双方都为空时计入 `waitingForParent`。不覆盖已有值，记录或父日程租户不符合时分别报告 `tenant_mismatch`、`parent_tenant_mismatch`。若同时有多项问题，本节优先归入用户问题，其次为父子关联问题；原预检仍分别统计两类问题。
-- 预演不返回行 ID，不执行写入，也不作为回填授权。后续回填须先处理日程，再重新核对提醒，并在写入时重新验证归属。
+```bash
+/app/server data-scope plan --config /app/config.yaml --module schedule \
+  --schedule-evidence "$approved_schedule_evidence"
+```
+
+- `state: available` 只表示可以统计。每条未软删记录只计入一个位置：`candidates`（空归属、证据及当前关联均吻合）、`alreadyAssigned`（已有值且当前关联吻合，不追认历史归属）、`waitingForParent`（仅提醒）或按原因分组的 `blocked`。
+- 没提供证据，或证据不含对应日程时，其他条件已通过的空归属记录记为 `historical_evidence_missing`。证据中的用户或租户不吻合则记为 `historical_evidence_mismatch`。提醒必须匹配有效父日程及同一个用户；即使父日程已填租户，空归属提醒也必须有该父日程的证据。只有证据吻合且父日程租户为空的提醒才记为 `waitingForParent`。
+- 保留用户问题、父子关联问题及已有值的漂移判断。若同时有多项问题，先归入用户问题，再判断父子关联和已有值是否漂移（`tenant_mismatch`、`parent_tenant_mismatch`），最后检查空归属行的历史证据；原预检仍分别统计用户和父子两类问题。
+- 预演可省略 `--schedule-evidence`，不会因此推断归属。预演不输出证据内容或路径，不执行写入，也不作为回填授权。
 
 #### 日程和提醒结构扩展（仅 DDL）
 
@@ -233,15 +239,20 @@ PostgreSQL RLS 作为第二阶段防御：只有在应用过滤、迁移、连�
 
 #### 日程和提醒分批回填（显式写入）
 
-回填是独立命令，不由应用启动、部署或只读预检触发。只有完成备份、组织归属复核与日程结构扩展，并确认历史账号归属与待迁移记录相符后，才在单独批准的维护窗口执行。不要用现任成员关系猜测发生过跨租户迁移的账号的历史归属；此类数据先人工核对。
+回填是独立命令，不由应用启动、部署或只读预检触发。先完成备份、组织归属复核与日程结构扩展。历史归属要依据能独立证明原记录及原用户、租户关系的材料（例如可信旧系统的归属记录），逐条复核并批准；不要从当前组织、导入者、浏览器缓存、`clientKey` 或默认租户生成证据。无法确认的行保留空值。
+
+证据文件是 CSV，首行为 `database,schema,schedule_id,user_id,tenant_id`。每个文件只能指向一个数据库和 schema，包含 1–500 个不重复的日程 ID，三个 ID 均为正的 64 位有符号整数；使用不超过 64 KiB 的普通文件。同名数据库和 schema 不能证明是同一实例或恢复批次；执行前另行核对实际实例、恢复来源及证据对应的记录。证据是操作员批准的输入，不是程序对历史所有权的鉴定；放在操作员可控的目录中，预演至执行期间不得替换或改写，不上传或提交真实证据。命令不回显证据，但数据库参数日志可能记录绑定的值，运行前也要核对日志配置及访问权限。
+
+先用上节命令对同一目标预演，在单独批准的维护窗口，用**同一份已批准的证据文件**写入：
 
 ```bash
 /app/server data-scope backfill-schedule --config /app/config.yaml \
   --expect-db "$expected_database" --expect-schema "$expected_schema" \
+  --schedule-evidence "$approved_schedule_evidence" \
   --batch-size 100 --confirm-schedule-backfill
 ```
 
-- 批量必须显式指定（1–500），是**两张表合计**的条数上限。锁内重新检查组织与扩展结构，复用预演的归属判断。仅写已验证且 `tenant_id` 为空的活动记录，先按主键处理日程，再用剩余名额重新核对并处理提醒。不覆盖现有租户值，不改业务归属的判断规则或读权限。
+- 在事务中核对连接的数据库和 schema 与确认参数及证据文件一致，锁内复核组织、扩展结构和预演的判定条件。仅写证据吻合、当前关联有效且 `tenant_id` 为空的活动记录。先按主键处理日程，再用剩余名额处理提醒；不覆盖已有租户值，不改变读权限。批量必须显式指定（1–500），是**两张表合计**的写入上限；一条证据可覆盖同一父日程的多条提醒，文件行数不是写入上限。
 - 事务短时锁住组织与日程表的并发写入，读取仍可进行。写入前核对实际关系仍持有预期锁；不要与恢复或替换 schema 的操作并发执行。锁等待有上限；约束出错或写入数量、租户值与候选不符时整批回滚。两张表都要有有效整数 `id` 主键，且不支持会干预写入的自定义 `UPDATE` 触发器或规则。
 - 每次只执行一批并输出已提交的 `schedulesUpdated` 和 `notificationsUpdated`。每批后重新跑只读预演；两项皆为 0 不代表所有历史数据已归属，仍须核对软删记录、阻断原因和旧应用产生的空归属。
 
@@ -252,7 +263,7 @@ PostgreSQL RLS 作为第二阶段防御：只有在应用过滤、迁移、连�
 **日程试点（默认关闭）**：仅实际 Server 进程收到 `MAA_SCHEDULE_TENANT_DUAL_WRITE=true` 才启用；当前生产 Compose 不传入此开关，应用启动不扩展业务表。启用需要单独批准，先用只读预检确认组织和日程结构就绪，不与结构恢复、扩展或切换并行操作。
 
 - 新建日程（含手动确认智能草稿）从已验证的当前操作者写入 `tenant_id`，不接受请求指定归属，不以默认租户或角色补缺。开启后若扩展不完整、归属无效或行级策略会隐藏数据，则拒绝该写入，不退回为无租户写入。
-- 浏览器旧数据的自动导入保持兼容，只记录导入者，**不为历史记录分配租户**。目前只读预演和批量回填还不区分导入来源；在原始归属没有核实或没有机制排除此类记录前，不执行自动回填。
+- 浏览器旧数据的自动导入保持兼容，只记录导入者，**不为历史记录分配租户**。回填工具不会把导入者视为原所有者；只有逐条核实且证据与当前有效组织关系吻合的记录才可进入回填。
 - 后台提醒只继承同一用户且未删除的父日程已存租户；父日程没有租户时仍写空，不重新推断。继续用旧的发生时间唯一键去重；启用分支扫描事务失败时不提交或发送该批提醒。
 - 仍待实现 `DataScope` 观察：比较旧查询与按归属范围查询的结果数，不暴露跨范围数据明细；先处理跨租户关联、空归属及唯一键冲突，再强制过滤。
 

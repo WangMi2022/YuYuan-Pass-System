@@ -24,15 +24,15 @@ var (
 )
 
 const usage = `用法：
-  server data-scope [plan] --config <配置路径> [--module schedule]
+  server data-scope [plan] --config <配置路径> [--module schedule [--schedule-evidence <CSV>]]
   server data-scope bootstrap --config <配置路径> --expect-db <数据库名> --confirm-bootstrap
   server data-scope expand-schedule --config <配置路径> --expect-db <数据库名> --confirm-schedule-expand
-  server data-scope backfill-schedule --config <配置路径> --expect-db <数据库名> --expect-schema <schema> --batch-size <1–500> --confirm-schedule-backfill
+  server data-scope backfill-schedule --config <配置路径> --expect-db <数据库名> --expect-schema <schema> --batch-size <1–500> --schedule-evidence <CSV> --confirm-schedule-backfill
 
 plan：只读统计 PostgreSQL 组织归属情况（默认）；--module schedule 追加个人日程及提醒的归属预检。
 bootstrap：初始化单组织旧库的默认租户、根部门和账号归属，不改变读取权限。
 expand-schedule：只扩展日程和提醒的可空租户归属结构，不回填或改变查询。
-backfill-schedule：在指定数据库和 schema 内只填一批已验证的空租户归属，不改变读取权限。
+backfill-schedule：只填一批与已批准历史证据匹配的空租户归属，不改变读取权限。
 `
 
 // Run is invoked in place of normal server initialization. It opens only the
@@ -56,6 +56,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	confirmSchedule := flags.Bool("confirm-schedule-expand", false, "acknowledge schedule schema expansion")
 	confirmBackfill := flags.Bool("confirm-schedule-backfill", false, "acknowledge schedule ownership writes")
 	module := flags.String("module", "", "optional read-only business module")
+	evidencePath := flags.String("schedule-evidence", "", "approved historical schedule ownership CSV")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		_, err = io.WriteString(out, usage)
 		return err
@@ -69,6 +70,9 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if mode != "backfill-schedule" && (seen["expect-schema"] || seen["batch-size"] || seen["confirm-schedule-backfill"]) {
 		return errors.New("回填确认参数仅适用于 backfill-schedule")
+	}
+	if seen["schedule-evidence"] && mode != "backfill-schedule" && (mode != "plan" || *module != "schedule") {
+		return errors.New("--schedule-evidence 仅适用于 plan --module schedule 或 backfill-schedule")
 	}
 	switch mode {
 	case "bootstrap":
@@ -86,6 +90,9 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 		if *batchSize < 1 || *batchSize > maxScheduleBackfillBatch {
 			return ErrScheduleBackfillBatch
 		}
+		if strings.TrimSpace(*evidencePath) == "" {
+			return ErrScheduleEvidenceRequired
+		}
 	case "plan":
 		if seen["expect-db"] || seen["confirm-bootstrap"] || seen["confirm-schedule-expand"] {
 			return errors.New("写入确认参数不适用于只读 plan")
@@ -93,6 +100,14 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if strings.TrimSpace(*path) == "" {
 		return errors.New("需要通过 --config 指定配置文件")
+	}
+	var evidence scheduleEvidence
+	if seen["schedule-evidence"] {
+		var err error
+		evidence, err = loadScheduleEvidence(*evidencePath)
+		if err != nil {
+			return err
+		}
 	}
 	reader := viper.New()
 	reader.SetConfigType("yaml")
@@ -121,13 +136,13 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	case "expand-schedule":
 		result, err = ExpandSchedule(ctx, db, *expected)
 	case "backfill-schedule":
-		result, err = backfillSchedule(ctx, db, *expected, *expectedSchema, *batchSize)
+		result, err = backfillSchedule(ctx, db, *expected, *expectedSchema, *batchSize, evidence)
 	case "plan":
-		result, err = inspectPlan(ctx, db, *module == "schedule")
+		result, err = inspectPlan(ctx, db, *module == "schedule", evidence)
 	}
 	if err != nil {
 		if errors.Is(err, ErrDatabaseMismatch) || errors.Is(err, ErrSchemaMismatch) || errors.Is(err, ErrUnsafeBootstrap) ||
-			errors.Is(err, ErrUnsafeScheduleExpansion) || errors.Is(err, ErrUnsafeScheduleBackfill) ||
+			errors.Is(err, ErrUnsafeScheduleExpansion) || errors.Is(err, ErrUnsafeScheduleBackfill) || errors.Is(err, ErrScheduleEvidenceTarget) ||
 			errors.Is(err, ErrUninitializedDatabase) || errors.Is(err, ErrMigrationBusy) {
 			return err
 		}

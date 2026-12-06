@@ -1,5 +1,8 @@
--- Shared row classification for the aggregate plan and the locked backfill batch.
-WITH owner_organization AS (
+-- Shared row classification for the read-only plan and the locked write batch.
+WITH historical_evidence AS (
+    SELECT * FROM pg_catalog.jsonb_to_recordset($2::jsonb)
+        AS e(schedule_id bigint, user_id bigint, tenant_id bigint)
+), owner_organization AS (
     %[1]s
 ), owners AS (
     SELECT u.id, o.tenant_id AS expected_tenant_id, CASE
@@ -14,7 +17,8 @@ WITH owner_organization AS (
         WHEN o.id IS NULL THEN 'missing_user'
         ELSE o.issue
     END AS owner_issue, '' AS parent_issue,
-    o.expected_tenant_id, %[2]s AS tenant_id, NULL::bigint AS parent_tenant_id
+    o.expected_tenant_id, %[2]s AS tenant_id, NULL::bigint AS parent_tenant_id,
+    s.id AS evidence_schedule_id, s.user_id AS owner_user_id
     FROM work_schedules s LEFT JOIN owners o ON o.id = s.user_id
     UNION ALL
     SELECT %[5]s, true, n.deleted_at IS NOT NULL, CASE
@@ -28,20 +32,23 @@ WITH owner_organization AS (
         WHEN s.user_id IS DISTINCT FROM n.user_id THEN 'owner_mismatch'
         ELSE ''
     END,
-    o.expected_tenant_id, %[3]s, %[2]s
+    o.expected_tenant_id, %[3]s, %[2]s, s.id, n.user_id
     FROM work_schedule_notifications n
     LEFT JOIN owners o ON o.id = n.user_id
     LEFT JOIN work_schedules s ON s.id = n.schedule_id
 ), classified AS (
-    SELECT record_id, expected_tenant_id, notification, deleted, owner_issue, parent_issue, CASE
-        WHEN NOT $1 OR deleted THEN ''
-        WHEN owner_issue <> '' THEN owner_issue
-        WHEN parent_issue <> '' THEN parent_issue
-        WHEN tenant_id IS NOT NULL AND tenant_id IS DISTINCT FROM expected_tenant_id THEN 'tenant_mismatch'
-        WHEN notification AND parent_tenant_id IS NULL AND tenant_id IS NULL THEN 'waiting_for_parent'
-        WHEN notification AND parent_tenant_id IS DISTINCT FROM expected_tenant_id THEN 'parent_tenant_mismatch'
-        WHEN tenant_id IS NULL THEN 'candidate'
-        ELSE 'already_assigned'
+    SELECT b.record_id, b.expected_tenant_id, b.notification, b.deleted, b.owner_issue, b.parent_issue, CASE
+        WHEN NOT $1 OR b.deleted THEN ''
+        WHEN b.owner_issue <> '' THEN b.owner_issue
+        WHEN b.parent_issue <> '' THEN b.parent_issue
+        WHEN b.tenant_id IS NOT NULL AND b.tenant_id IS DISTINCT FROM b.expected_tenant_id THEN 'tenant_mismatch'
+        WHEN b.notification AND (b.tenant_id IS NOT NULL OR b.parent_tenant_id IS NOT NULL)
+            AND b.parent_tenant_id IS DISTINCT FROM b.expected_tenant_id THEN 'parent_tenant_mismatch'
+        WHEN b.tenant_id IS NOT NULL THEN 'already_assigned'
+        WHEN e.schedule_id IS NULL THEN 'historical_evidence_missing'
+        WHEN e.user_id IS DISTINCT FROM b.owner_user_id OR e.tenant_id IS DISTINCT FROM b.expected_tenant_id THEN 'historical_evidence_mismatch'
+        WHEN b.notification AND b.parent_tenant_id IS NULL THEN 'waiting_for_parent'
+        ELSE 'candidate'
     END AS backfill
-    FROM business_rows
+    FROM business_rows b LEFT JOIN historical_evidence e ON e.schedule_id = b.evidence_schedule_id
 )

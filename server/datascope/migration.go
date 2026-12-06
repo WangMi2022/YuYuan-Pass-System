@@ -65,21 +65,24 @@ type BootstrapResult struct {
 // Inspect reads a stable PostgreSQL snapshot without creating any schema or
 // assigning any ownership, even when run using a write-capable database role.
 func Inspect(ctx context.Context, db *sql.DB) (Report, error) {
-	return inspectPlan(ctx, db, false)
+	return inspectPlan(ctx, db, false, scheduleEvidence{})
 }
 
-func inspectPlan(ctx context.Context, db *sql.DB, includeSchedule bool) (Report, error) {
+func inspectPlan(ctx context.Context, db *sql.DB, includeSchedule bool, evidence scheduleEvidence) (Report, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return Report{}, err
 	}
 	defer tx.Rollback()
-	_, schema, err := bindMigrationTarget(ctx, tx)
+	database, schema, err := bindMigrationTarget(ctx, tx)
 	if err != nil {
 		return Report{}, err
 	}
 	shape := schedulePlanShape{organizationComplete: true}
 	if includeSchedule {
+		if err := evidence.validateTarget(database, schema); err != nil {
+			return Report{}, err
+		}
 		// PostgreSQL raises an error instead of returning a misleading RLS-
 		// filtered count when the operator's role is subject to a policy.
 		if _, err := tx.ExecContext(ctx, `SET LOCAL row_security = off`); err != nil {
@@ -95,7 +98,7 @@ func inspectPlan(ctx context.Context, db *sql.DB, includeSchedule bool) (Report,
 		return Report{}, err
 	}
 	if includeSchedule {
-		report.Schedule, err = inspectSchedule(ctx, tx, shape.scheduleState, report.Schema == "ready")
+		report.Schedule, err = inspectSchedule(ctx, tx, shape.scheduleState, report.Schema == "ready", evidence)
 		if err != nil {
 			return Report{}, err
 		}
