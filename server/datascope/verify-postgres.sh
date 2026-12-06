@@ -239,6 +239,92 @@ assert r["backfill"] == {
 }, r
 print("Built CLI schedule backfill plan: reminder waits for its exact parent to be filled")'
 
+backfill_schedule() {
+  local size=$1
+  shift
+  docker exec "$fixture" /maa-verify/maa-server data-scope backfill-schedule --config /tmp/expand.yaml \
+    --expect-db maa_datascope_test --expect-schema schedule_expand_cli --batch-size "$size" --confirm-schedule-backfill "$@"
+}
+expect_backfill_error() {
+  local reason=$1 report
+  shift
+  if report=$(backfill_schedule "$@" 2>"$scratch/backfill.err"); then
+    printf 'An unsafe schedule backfill was accepted\n' >&2
+    exit 1
+  fi
+  test -z "$report"
+  python3 -c 'from pathlib import Path; import sys; assert sys.argv[2] in Path(sys.argv[1]).read_text()' "$scratch/backfill.err" "$reason"
+}
+schedule_fixture_sql() {
+  docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 "$@"
+}
+assert_backfill_batch() {
+  python3 -c '
+import json, sys
+size, schedules, notifications = map(int, sys.argv[1:])
+r = json.load(sys.stdin)
+assert r == {"schemaName": "schedule_expand_cli", "batchSize": size, "schedulesUpdated": schedules, "notificationsUpdated": notifications}, r' "$@"
+}
+expect_backfill_error '连接的数据库与 --expect-db 不一致' 1 --expect-db wrong_fixture
+expect_backfill_error '连接的 schema 与 --expect-schema 不一致' 1 --expect-schema wrong_fixture
+# Hold an ordinary writer's table lock on a second connection until the
+# command's bounded lock wait has failed. No timing delay is needed.
+coproc fixture_lock { schedule_fixture_sql -XqAt; }
+fixture_lock_pid=$fixture_lock_PID
+printf "BEGIN;\nLOCK TABLE schedule_expand_cli.sys_user_departments IN ROW EXCLUSIVE MODE;\nSELECT 'locked';\n" >&"${fixture_lock[1]}"
+IFS= read -r -t 5 lock_status <&"${fixture_lock[0]}"
+[[ "$lock_status" == locked ]]
+expect_backfill_error 'SQLSTATE 55P03' 2
+printf 'ROLLBACK;\n\\q\n' >&"${fixture_lock[1]}"
+wait "$fixture_lock_pid"
+unchanged_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand.yaml --module schedule)
+[[ "$unchanged_plan" == "$expanded_plan" ]]
+printf 'Built CLI backfill-schedule: competing writer times out without changes\n'
+schedule_fixture_sql -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications DROP CONSTRAINT work_schedule_notifications_pkey'
+expect_backfill_error stable_schedule_keys_required 1
+schedule_fixture_sql -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications ADD PRIMARY KEY (id)'
+schedule_fixture_sql <<'SQL'
+SET search_path = schedule_expand_cli;
+CREATE FUNCTION fixture_update_hook() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;
+CREATE TRIGGER fixture_update_hook BEFORE UPDATE ON work_schedules FOR EACH ROW EXECUTE FUNCTION fixture_update_hook();
+SQL
+expect_backfill_error unsafe_schedule_write_hooks 1
+schedule_fixture_sql <<'SQL'
+SET search_path = schedule_expand_cli;
+DROP TRIGGER fixture_update_hook ON work_schedules;
+DROP FUNCTION fixture_update_hook();
+CREATE RULE fixture_update_rule AS ON UPDATE TO work_schedules DO INSTEAD NOTHING;
+SQL
+expect_backfill_error unsafe_schedule_write_hooks 1
+schedule_fixture_sql <<'SQL'
+SET search_path = schedule_expand_cli;
+DROP RULE fixture_update_rule ON work_schedules;
+-- The check passes before the batch but fails during its reminder update.
+CREATE FUNCTION fixture_parent_empty() RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT tenant_id IS NULL FROM schedule_expand_cli.work_schedules WHERE id = 10
+$$;
+ALTER TABLE work_schedule_notifications ADD CONSTRAINT fixture_parent_empty CHECK (fixture_parent_empty());
+SQL
+expect_backfill_error 'SQLSTATE 23514' 2
+rollback_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand.yaml --module schedule)
+[[ "$rollback_plan" == "$expanded_plan" ]]
+schedule_fixture_sql <<'SQL'
+SET search_path = schedule_expand_cli;
+ALTER TABLE work_schedule_notifications DROP CONSTRAINT fixture_parent_empty;
+DROP FUNCTION fixture_parent_empty();
+UPDATE sys_users SET enable = 2 WHERE id = 1;
+SQL
+backfill_schedule 2 | assert_backfill_batch 2 0 0
+schedule_fixture_sql -c 'UPDATE schedule_expand_cli.sys_users SET enable = 1 WHERE id = 1'
+backfill_schedule 2 | assert_backfill_batch 2 1 1
+printf 'Built CLI backfill-schedule: target/key/hook gates, revalidation and atomic parent/reminder batch\n'
+schedule_fixture_sql -c 'UPDATE schedule_expand_cli.work_schedule_notifications SET tenant_id = NULL; UPDATE schedule_expand_cli.work_schedules SET tenant_id = NULL'
+backfill_schedule 1 | assert_backfill_batch 1 1 0
+backfill_schedule 1 | assert_backfill_batch 1 0 1
+backfill_schedule 1 | assert_backfill_batch 1 0 0
+printf 'Built CLI backfill-schedule: total cap, parent before reminder, repeat no-op\n'
+schedule_fixture_sql -c 'UPDATE schedule_expand_cli.work_schedule_notifications SET tenant_id = NULL; UPDATE schedule_expand_cli.work_schedules SET tenant_id = NULL'
+
 docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
 SET search_path = schedule_expand_cli;
 INSERT INTO sys_tenants (code, name) VALUES ('other', 'synthetic tenant');
@@ -303,13 +389,20 @@ for table in ("schedules", "notifications"):
     assert schedule[table]["total"] - schedule[table]["softDeleted"] == b["candidates"] + b["alreadyAssigned"] + b.get("waitingForParent", 0) + sum(b["blocked"].values())
 print("Built CLI schedule backfill plan: read-only multi-tenant, exact owner, stored drift and soft-delete verified")'
 
-docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
-  -c 'UPDATE schedule_expand_cli.work_schedule_notifications n SET tenant_id = s.tenant_id FROM schedule_expand_cli.work_schedules s WHERE n.id = 20 AND n.schedule_id = s.id'
+backfill_schedule 2 | assert_backfill_batch 2 1 1
+backfill_schedule 2 | assert_backfill_batch 2 0 2
+backfill_schedule 2 | assert_backfill_batch 2 0 0
 rehearse_schedule | python3 -c '
 import json, sys
-b = json.load(sys.stdin)["schedule"]["backfill"]["notifications"]
-assert b["candidates"] == 1 and b["alreadyAssigned"] == 2 and b["waitingForParent"] == 1, b
-print("Built CLI schedule backfill plan: a completed fixture assignment is no longer a candidate")'
+b = json.load(sys.stdin)["schedule"]["backfill"]
+assert b["schedules"] == {"candidates": 0, "alreadyAssigned": 3, "blocked": {
+    "inactive_user": 1, "tenant_mismatch": 1, "unassigned_organization": 1,
+}}, b
+assert b["notifications"] == {"candidates": 0, "alreadyAssigned": 5, "blocked": {
+    "owner_mismatch": 1, "deleted_schedule": 1, "missing_schedule": 1, "inactive_user": 1,
+    "tenant_mismatch": 1, "parent_tenant_mismatch": 1, "unassigned_organization": 1,
+}}, b
+print("Built CLI backfill-schedule: mixed candidates filled; mismatched and unverified rows untouched")'
 
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
   -c 'ALTER TABLE schedule_expand_cli.sys_user_departments RENAME COLUMN is_primary TO fixture_primary'

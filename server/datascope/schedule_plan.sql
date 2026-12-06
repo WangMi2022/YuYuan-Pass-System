@@ -1,4 +1,4 @@
--- Return aggregated buckets, never business records or their identifiers.
+-- Shared row classification for the aggregate plan and the locked backfill batch.
 WITH owner_organization AS (
     %[1]s
 ), owners AS (
@@ -9,7 +9,7 @@ WITH owner_organization AS (
     END AS issue
     FROM sys_users u LEFT JOIN owner_organization o ON o.id = u.id
 ), business_rows AS (
-    SELECT false AS notification, s.deleted_at IS NOT NULL AS deleted, CASE
+    SELECT %[4]s AS record_id, false AS notification, s.deleted_at IS NOT NULL AS deleted, CASE
         WHEN COALESCE(s.user_id, 0) <= 0 THEN 'invalid_user_id'
         WHEN o.id IS NULL THEN 'missing_user'
         ELSE o.issue
@@ -17,7 +17,7 @@ WITH owner_organization AS (
     o.expected_tenant_id, %[2]s AS tenant_id, NULL::bigint AS parent_tenant_id
     FROM work_schedules s LEFT JOIN owners o ON o.id = s.user_id
     UNION ALL
-    SELECT true, n.deleted_at IS NOT NULL, CASE
+    SELECT %[5]s, true, n.deleted_at IS NOT NULL, CASE
         WHEN COALESCE(n.user_id, 0) <= 0 THEN 'invalid_user_id'
         WHEN o.id IS NULL THEN 'missing_user'
         ELSE o.issue
@@ -33,7 +33,7 @@ WITH owner_organization AS (
     LEFT JOIN owners o ON o.id = n.user_id
     LEFT JOIN work_schedules s ON s.id = n.schedule_id
 ), classified AS (
-    SELECT notification, deleted, owner_issue, parent_issue, CASE
+    SELECT record_id, expected_tenant_id, notification, deleted, owner_issue, parent_issue, CASE
         WHEN NOT $1 OR deleted THEN ''
         WHEN owner_issue <> '' THEN owner_issue
         WHEN parent_issue <> '' THEN parent_issue
@@ -45,5 +45,3 @@ WITH owner_organization AS (
     END AS backfill
     FROM business_rows
 )
-SELECT notification, deleted, owner_issue, parent_issue, backfill, count(*)
-FROM classified GROUP BY notification, deleted, owner_issue, parent_issue, backfill;

@@ -31,6 +31,29 @@ LEFT JOIN LATERAL (
 ) m ON true
 WHERE u.deleted_at IS NULL AND u.enable = 1`
 
+// scheduleRowsSQL produces the same candidate classification for the read-only
+// report and the batch. The report never needs a reminder primary key.
+func scheduleRowsSQL(organizationReady, withTenant, withRecordID bool) string {
+	organization := unverifiedOrganization
+	if organizationReady {
+		organization = verifiedOrganization
+	}
+	scheduleTenant, reminderTenant := "NULL::bigint", "NULL::bigint"
+	if withTenant {
+		scheduleTenant, reminderTenant = "s.tenant_id", "n.tenant_id"
+	}
+	scheduleID, reminderID := "NULL::bigint", "NULL::bigint"
+	if withRecordID {
+		scheduleID, reminderID = "s.id", "n.id"
+	}
+	// These fragments are fixed SQL, never caller input or identifiers from rows.
+	return fmt.Sprintf(schedulePlanSQL, organization, scheduleTenant, reminderTenant, scheduleID, reminderID)
+}
+
+const schedulePlanCountsSQL = `
+SELECT notification, deleted, owner_issue, parent_issue, backfill, count(*)
+FROM classified GROUP BY notification, deleted, owner_issue, parent_issue, backfill`
+
 type ScheduleReport struct {
 	Schema        string                      `json:"schema"`
 	TenantSchema  string                      `json:"tenantSchema,omitempty"`
@@ -152,25 +175,19 @@ func inspectSchedule(ctx context.Context, tx *sql.Tx, state string, organization
 	}
 	backfill := &ScheduleBackfillReport{State: "blocked", Blockers: []string{}}
 	report.Backfill = backfill
-	organizationSQL := unverifiedOrganization
-	if organizationReady {
-		organizationSQL = verifiedOrganization
-	} else {
+	if !organizationReady {
 		backfill.Blockers = append(backfill.Blockers, "organization_not_ready")
 	}
 	if tenantSchema != "expanded" {
 		backfill.Blockers = append(backfill.Blockers, "schedule_tenant_schema_not_expanded")
 	}
 	canRehearse := len(backfill.Blockers) == 0
-	scheduleTenant, notificationTenant := "NULL::bigint", "NULL::bigint"
 	if canRehearse {
 		backfill.State = "available"
 		backfill.Schedules = &ScheduleBackfillCounts{Blocked: make(map[string]int64)}
 		backfill.Notifications = &ScheduleBackfillCounts{Blocked: make(map[string]int64)}
-		scheduleTenant, notificationTenant = "s.tenant_id", "n.tenant_id"
 	}
-	// Only static fragments vary with the shape; never interpolate user input.
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(schedulePlanSQL, organizationSQL, scheduleTenant, notificationTenant), canRehearse)
+	rows, err := tx.QueryContext(ctx, scheduleRowsSQL(organizationReady, canRehearse, false)+schedulePlanCountsSQL, canRehearse)
 	if err != nil {
 		return nil, err
 	}

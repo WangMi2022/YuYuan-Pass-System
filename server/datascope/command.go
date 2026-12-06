@@ -20,16 +20,19 @@ import (
 var (
 	ErrBootstrapConfirmation         = errors.New("写入必须同时指定 --expect-db 和 --confirm-bootstrap")
 	ErrScheduleExpansionConfirmation = errors.New("日程扩展必须同时指定 --expect-db 和 --confirm-schedule-expand")
+	ErrScheduleBackfillConfirmation  = errors.New("日程回填必须同时指定 --expect-db、--expect-schema 和 --confirm-schedule-backfill")
 )
 
 const usage = `用法：
   server data-scope [plan] --config <配置路径> [--module schedule]
   server data-scope bootstrap --config <配置路径> --expect-db <数据库名> --confirm-bootstrap
   server data-scope expand-schedule --config <配置路径> --expect-db <数据库名> --confirm-schedule-expand
+  server data-scope backfill-schedule --config <配置路径> --expect-db <数据库名> --expect-schema <schema> --batch-size <1–500> --confirm-schedule-backfill
 
 plan：只读统计 PostgreSQL 组织归属情况（默认）；--module schedule 追加个人日程及提醒的归属预检。
 bootstrap：初始化单组织旧库的默认租户、根部门和账号归属，不改变读取权限。
 expand-schedule：只扩展日程和提醒的可空租户归属结构，不回填或改变查询。
+backfill-schedule：在指定数据库和 schema 内只填一批已验证的空租户归属，不改变读取权限。
 `
 
 // Run is invoked in place of normal server initialization. It opens only the
@@ -39,7 +42,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	mode := "plan"
 	if len(args) != 0 {
 		switch args[0] {
-		case "plan", "bootstrap", "expand-schedule":
+		case "plan", "bootstrap", "expand-schedule", "backfill-schedule":
 			mode, args = args[0], args[1:]
 		}
 	}
@@ -47,8 +50,11 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 	path := flags.String("config", "", "runtime config path")
 	expected := flags.String("expect-db", "", "expected PostgreSQL database")
+	expectedSchema := flags.String("expect-schema", "", "expected PostgreSQL schema for schedule backfill")
+	batchSize := flags.Int("batch-size", 0, "maximum number of rows in one schedule backfill batch")
 	confirm := flags.Bool("confirm-bootstrap", false, "acknowledge organization writes")
 	confirmSchedule := flags.Bool("confirm-schedule-expand", false, "acknowledge schedule schema expansion")
+	confirmBackfill := flags.Bool("confirm-schedule-backfill", false, "acknowledge schedule ownership writes")
 	module := flags.String("module", "", "optional read-only business module")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		_, err = io.WriteString(out, usage)
@@ -61,6 +67,9 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	if seen["module"] && (mode != "plan" || *module != "schedule") {
 		return errors.New("--module schedule 仅适用于只读 plan")
 	}
+	if mode != "backfill-schedule" && (seen["expect-schema"] || seen["batch-size"] || seen["confirm-schedule-backfill"]) {
+		return errors.New("回填确认参数仅适用于 backfill-schedule")
+	}
 	switch mode {
 	case "bootstrap":
 		if strings.TrimSpace(*expected) == "" || !*confirm || seen["confirm-schedule-expand"] {
@@ -70,8 +79,15 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 		if strings.TrimSpace(*expected) == "" || !*confirmSchedule || seen["confirm-bootstrap"] {
 			return ErrScheduleExpansionConfirmation
 		}
+	case "backfill-schedule":
+		if strings.TrimSpace(*expected) == "" || strings.TrimSpace(*expectedSchema) == "" || !*confirmBackfill || seen["confirm-bootstrap"] || seen["confirm-schedule-expand"] {
+			return ErrScheduleBackfillConfirmation
+		}
+		if *batchSize < 1 || *batchSize > maxScheduleBackfillBatch {
+			return ErrScheduleBackfillBatch
+		}
 	case "plan":
-		if *expected != "" || *confirm || seen["confirm-schedule-expand"] {
+		if seen["expect-db"] || seen["confirm-bootstrap"] || seen["confirm-schedule-expand"] {
 			return errors.New("写入确认参数不适用于只读 plan")
 		}
 	}
@@ -104,11 +120,14 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 		result, err = Bootstrap(ctx, db, *expected)
 	case "expand-schedule":
 		result, err = ExpandSchedule(ctx, db, *expected)
+	case "backfill-schedule":
+		result, err = backfillSchedule(ctx, db, *expected, *expectedSchema, *batchSize)
 	case "plan":
 		result, err = inspectPlan(ctx, db, *module == "schedule")
 	}
 	if err != nil {
-		if errors.Is(err, ErrDatabaseMismatch) || errors.Is(err, ErrUnsafeBootstrap) || errors.Is(err, ErrUnsafeScheduleExpansion) ||
+		if errors.Is(err, ErrDatabaseMismatch) || errors.Is(err, ErrSchemaMismatch) || errors.Is(err, ErrUnsafeBootstrap) ||
+			errors.Is(err, ErrUnsafeScheduleExpansion) || errors.Is(err, ErrUnsafeScheduleBackfill) ||
 			errors.Is(err, ErrUninitializedDatabase) || errors.Is(err, ErrMigrationBusy) {
 			return err
 		}

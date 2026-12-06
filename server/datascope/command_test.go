@@ -61,6 +61,26 @@ func TestCommandRejectsUnconfirmedScheduleExpansionBeforeOpeningConfig(t *testin
 	}
 }
 
+func TestCommandBackfillRequiresExplicitTargetAndBoundBeforeOpeningConfig(t *testing.T) {
+	for _, tc := range []struct {
+		flags []string
+		want  error
+	}{
+		{[]string{"--expect-db", "maa_datascope_test", "--confirm-schedule-backfill", "--batch-size", "1"}, ErrScheduleBackfillConfirmation},
+		{[]string{"--expect-schema", "fixture", "--confirm-schedule-backfill", "--batch-size", "1"}, ErrScheduleBackfillConfirmation},
+		{[]string{"--expect-db", "maa_datascope_test", "--expect-schema", "fixture", "--batch-size", "1"}, ErrScheduleBackfillConfirmation},
+		{[]string{"--expect-db", "maa_datascope_test", "--expect-schema", "fixture", "--confirm-schedule-backfill", "--confirm-schedule-expand=false", "--batch-size", "1"}, ErrScheduleBackfillConfirmation},
+		{[]string{"--expect-db", "maa_datascope_test", "--expect-schema", "fixture", "--confirm-schedule-backfill"}, ErrScheduleBackfillBatch},
+		{[]string{"--expect-db", "maa_datascope_test", "--expect-schema", "fixture", "--confirm-schedule-backfill", "--batch-size", "501"}, ErrScheduleBackfillBatch},
+	} {
+		var output bytes.Buffer
+		args := append([]string{"backfill-schedule", "--config", "missing-fixture.yaml"}, tc.flags...)
+		if err := Run(context.Background(), args, &output); !errors.Is(err, tc.want) || output.Len() != 0 {
+			t.Fatalf("want %v before opening config, got %v and %q", tc.want, err, output.String())
+		}
+	}
+}
+
 func TestModuleFlagOnlySupportsReadOnlySchedulePlan(t *testing.T) {
 	for _, args := range [][]string{
 		{"plan", "--config", "missing-fixture.yaml", "--module", "fixture-must-not-appear"},
