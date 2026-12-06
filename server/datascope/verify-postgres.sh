@@ -48,10 +48,14 @@ docker exec -e MAA_DATASCOPE_TEST_DSN='postgresql://maa_fixture@127.0.0.1/maa_da
   "$fixture" /maa-verify/datascope.test -test.v
 
 docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
-CREATE TABLE sys_users (id bigint PRIMARY KEY, deleted_at timestamptz);
+CREATE TABLE sys_users (id bigint PRIMARY KEY, deleted_at timestamptz, enable integer NOT NULL DEFAULT 1);
 CREATE TABLE sys_authorities (authority_id bigint PRIMARY KEY, deleted_at timestamptz);
-INSERT INTO sys_users VALUES (1, NULL);
+CREATE TABLE work_schedules (id bigint PRIMARY KEY, user_id bigint, deleted_at timestamptz, title text);
+CREATE TABLE work_schedule_notifications (id bigint PRIMARY KEY, schedule_id bigint, user_id bigint, deleted_at timestamptz, content text);
+INSERT INTO sys_users (id) VALUES (1);
 INSERT INTO sys_authorities VALUES (888, NULL);
+INSERT INTO work_schedules VALUES (10, 1, NULL, 'synthetic schedule title');
+INSERT INTO work_schedule_notifications VALUES (20, 10, 1, NULL, 'synthetic reminder content');
 SQL
 docker exec -i "$fixture" sh -ec 'umask 077; dd status=none of=/tmp/fixture.yaml' <<'YAML'
 system:
@@ -64,6 +68,109 @@ pgsql:
   config: sslmode=disable
 YAML
 plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope --config /tmp/fixture.yaml)
-printf '%s\n' "$plan" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["schema"]=="unprepared" and r["users"]["unassigned"]==1; print("Built CLI plan: verified")'
+printf '%s\n' "$plan" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["schema"]=="unprepared" and r["users"]["unassigned"]==1 and "schedule" not in r; print("Built CLI plan: verified")'
+schedule_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/fixture.yaml --module schedule)
+printf '%s\n' "$schedule_plan" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+counts = {"total": 1, "softDeleted": 0, "verified": 0, "ownerIssues": {"organization_unverified": 1}}
+assert report["schema"] == "unprepared"
+assert report["schedule"] == {"schema": "available", "schedules": counts, "notifications": dict(counts, parentIssues={})}, report
+print("Built CLI schedule plan: legacy owners stay unverified")'
 result=$(docker exec "$fixture" /maa-verify/maa-server data-scope bootstrap --config /tmp/fixture.yaml --expect-db maa_datascope_test --confirm-bootstrap)
 printf '%s\n' "$result" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["usersAssigned"]==1 and r["report"]["schema"]=="ready"; print("Built CLI bootstrap: verified in disposable fixture")'
+ready_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/fixture.yaml --module schedule)
+printf '%s\n' "$ready_plan" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+counts = {"total": 1, "softDeleted": 0, "verified": 1, "ownerIssues": {}}
+assert report["schema"] == "ready"
+assert report["schedule"] == {"schema": "available", "schedules": counts, "notifications": dict(counts, parentIssues={})}, report
+print("Built CLI schedule plan: exact user and verified primary relationship")'
+
+docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO sys_users (id, enable, deleted_at) VALUES
+    (2, 1, NULL), (3, 2, NULL), (4, 1, CURRENT_TIMESTAMP),
+    (5, 1, NULL), (6, 1, NULL), (7, 1, NULL), (8, 1, NULL);
+INSERT INTO sys_departments (tenant_id, parent_id, code, name, path, status)
+    SELECT tenant_id, id, 'disabled-child', 'synthetic department', '/' || id || '/', 'disabled'
+    FROM sys_departments WHERE code = 'root';
+UPDATE sys_users u SET tenant_id = d.tenant_id, primary_department_id = d.id
+    FROM sys_departments d WHERE (u.id IN (2, 6, 7) AND d.code = 'root') OR (u.id = 8 AND d.code = 'disabled-child');
+INSERT INTO sys_user_departments (tenant_id, user_id, department_id, is_primary)
+    SELECT tenant_id, id, primary_department_id, true FROM sys_users WHERE id IN (2, 8)
+    UNION ALL SELECT tenant_id, 7, id, true FROM sys_departments WHERE code = 'disabled-child';
+INSERT INTO work_schedules (id, user_id, deleted_at) VALUES
+    (11, 0, NULL), (12, NULL, NULL), (13, -1, NULL), (14, 999, NULL),
+    (15, 4, NULL), (16, 3, NULL), (17, 5, NULL), (18, 6, NULL), (19, 7, NULL),
+    (21, 8, NULL), (22, 2, NULL), (23, 0, CURRENT_TIMESTAMP);
+INSERT INTO work_schedule_notifications (id, schedule_id, user_id, deleted_at) VALUES
+    (30, 10, 2, NULL), (31, 404, 1, NULL), (32, 23, 1, NULL),
+    (33, 0, 1, NULL), (34, NULL, 1, NULL), (35, 10, 999, NULL),
+    (36, 16, 3, NULL), (37, 10, NULL, CURRENT_TIMESTAMP), (38, 22, 2, NULL);
+-- The command works as an actual SELECT-only role, not just a table owner.
+CREATE ROLE maa_fixture_reader LOGIN;
+GRANT USAGE ON SCHEMA public TO maa_fixture_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO maa_fixture_reader;
+ALTER ROLE maa_fixture_reader SET default_transaction_read_only = on;
+SQL
+
+docker exec "$fixture" sh -ec 'umask 077; sed s/maa_fixture$/maa_fixture_reader/ /tmp/fixture.yaml > /tmp/reader.yaml'
+schedule_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module schedule)
+printf '%s\n' "$schedule_plan" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)["schedule"]
+assert report == {
+    "schema": "available",
+    "schedules": {"total": 13, "softDeleted": 1, "verified": 2, "ownerIssues": {
+        "invalid_user_id": 3, "missing_user": 1, "deleted_user": 1, "inactive_user": 1,
+        "unassigned_organization": 1, "missing_primary_membership": 1,
+        "conflicting_organization": 1, "inactive_organization": 1}},
+    "notifications": {"total": 10, "softDeleted": 1, "verified": 2,
+        "ownerIssues": {"inactive_user": 1, "missing_user": 1},
+        "parentIssues": {"owner_mismatch": 2, "missing_schedule": 1, "deleted_schedule": 1, "invalid_schedule_id": 2}}
+}, report
+print("Built CLI schedule plan: aggregate anomalies and same-tenant owner mismatch verified")'
+
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE work_schedules DROP CONSTRAINT work_schedules_pkey'
+missing_key=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module schedule)
+printf '%s\n' "$missing_key" | python3 -c 'import json,sys; r=json.load(sys.stdin)["schedule"]; assert r == {"schema": "partial"}, r; print("Built CLI schedule plan: missing parent key cannot inflate counts")'
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE work_schedules ADD PRIMARY KEY (id); ALTER TABLE sys_user_departments RENAME COLUMN is_primary TO fixture_primary'
+partial_org=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module schedule)
+printf '%s\n' "$partial_org" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+assert report["schema"] == "partial" and not report["canBootstrap"], report
+schedule = report["schedule"]
+assert schedule["schema"] == "available", schedule
+assert schedule["schedules"]["verified"] == schedule["notifications"]["verified"] == 0, schedule
+assert schedule["schedules"]["ownerIssues"]["organization_unverified"] == 6, schedule
+assert schedule["notifications"]["ownerIssues"]["organization_unverified"] == 7, schedule
+print("Built CLI schedule plan: structurally partial organizations remain unverified")'
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE sys_user_departments RENAME COLUMN fixture_primary TO is_primary'
+
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE work_schedules ENABLE ROW LEVEL SECURITY'
+if filtered=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module schedule 2>"$scratch/rls.err"); then
+  printf 'A policy-filtered report must not appear complete\n' >&2
+  exit 1
+fi
+test -z "$filtered"
+python3 - "$scratch/rls.err" <<'PY'
+from pathlib import Path
+import sys
+assert 'SQLSTATE 42501' in Path(sys.argv[1]).read_text(), 'expected sanitized RLS denial'
+print('Built CLI schedule plan: RLS-filtered counts fail closed')
+PY
+
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE work_schedules RENAME COLUMN user_id TO fixture_owner'
+partial=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module schedule)
+printf '%s\n' "$partial" | python3 -c 'import json,sys; assert json.load(sys.stdin)["schedule"] == {"schema": "partial"}; print("Built CLI schedule plan: missing columns are not empty data")'
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE work_schedules RENAME TO fixture_schedules; ALTER TABLE work_schedule_notifications RENAME TO fixture_reminders'
+absent=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module schedule)
+printf '%s\n' "$absent" | python3 -c 'import json,sys; assert json.load(sys.stdin)["schedule"] == {"schema": "absent"}; print("Built CLI schedule plan: absent module is not empty data")'

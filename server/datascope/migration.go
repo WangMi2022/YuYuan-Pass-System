@@ -53,6 +53,7 @@ type Report struct {
 	Organization OrganizationSummary `json:"organization"`
 	CanBootstrap bool                `json:"canBootstrap"`
 	Blockers     []string            `json:"blockers"`
+	Schedule     *ScheduleReport     `json:"schedule,omitempty"`
 }
 
 type BootstrapResult struct {
@@ -64,6 +65,10 @@ type BootstrapResult struct {
 // Inspect reads a stable PostgreSQL snapshot without creating any schema or
 // assigning any ownership, even when run using a write-capable database role.
 func Inspect(ctx context.Context, db *sql.DB) (Report, error) {
+	return inspectPlan(ctx, db, false)
+}
+
+func inspectPlan(ctx context.Context, db *sql.DB, includeSchedule bool) (Report, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return Report{}, err
@@ -73,9 +78,27 @@ func Inspect(ctx context.Context, db *sql.DB) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	report, err := inspectOrganization(ctx, tx, schema)
+	shape := schedulePlanShape{organizationComplete: true}
+	if includeSchedule {
+		// PostgreSQL raises an error instead of returning a misleading RLS-
+		// filtered count when the operator's role is subject to a policy.
+		if _, err := tx.ExecContext(ctx, `SET LOCAL row_security = off`); err != nil {
+			return Report{}, err
+		}
+		shape, err = inspectScheduleShape(ctx, tx, schema)
+		if err != nil {
+			return Report{}, err
+		}
+	}
+	report, err := inspectOrganizationWithShape(ctx, tx, schema, shape.organizationComplete)
 	if err != nil {
 		return Report{}, err
+	}
+	if includeSchedule {
+		report.Schedule, err = inspectSchedule(ctx, tx, shape.scheduleState, report.Schema == "ready")
+		if err != nil {
+			return Report{}, err
+		}
 	}
 	return report, tx.Commit()
 }
@@ -210,6 +233,10 @@ func requireLegacyIdentity(ctx context.Context, tx *sql.Tx, schema string) error
 }
 
 func inspectOrganization(ctx context.Context, tx *sql.Tx, schema string) (Report, error) {
+	return inspectOrganizationWithShape(ctx, tx, schema, true)
+}
+
+func inspectOrganizationWithShape(ctx context.Context, tx *sql.Tx, schema string, organizationComplete bool) (Report, error) {
 	report := Report{SchemaName: schema, Blockers: []string{}}
 	if err := requireLegacyIdentity(ctx, tx, schema); err != nil {
 		return report, err
@@ -224,7 +251,7 @@ func inspectOrganization(ctx context.Context, tx *sql.Tx, schema string) (Report
 		))`, schema).Scan(&structures); err != nil {
 		return report, err
 	}
-	if structures != 6 {
+	if structures != 6 || !organizationComplete {
 		if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sys_users WHERE deleted_at IS NULL),
 			(SELECT count(*) FROM sys_authorities WHERE deleted_at IS NULL)`).Scan(&report.Users.Total, &report.Roles.Total); err != nil {
 			return report, err

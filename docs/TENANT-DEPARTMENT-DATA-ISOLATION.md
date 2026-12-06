@@ -171,7 +171,7 @@ PostgreSQL RLS 作为第二阶段防御：只有在应用过滤、迁移、连�
 1. 备份 PostgreSQL，记录各业务表行数和孤儿关联。
 2. 创建默认 Tenant、根 Department 和用户成员关系。
 3. 以可空方式增加归属字段和新索引，不立即改变线上查询。
-4. 回填历史数据：Tenant 为默认租户；部门按用户主部门，无法推断时进入根部门并生成待治理清单。
+4. 只按可验证的所有者或父记录回填历史数据。部门归属必须核对租户和主部门关系；缺少依据的记录列入待治理，不默认放入根部门。
 
 #### 组织归属预检与初始化
 
@@ -194,7 +194,20 @@ PostgreSQL RLS 作为第二阶段防御：只有在应用过滤、迁移、连�
 - 初始化前重新核对现状。多个租户、来源不明的半迁移结构、矛盾的主部门关系会拒绝执行；已有多部门或角色范围时，不会自动填补存在歧义的空归属。可重复运行，DDL 和写入同事务回滚，锁等待有上限。
 - 上述步骤不迁移业务记录，不删除旧字段和索引。日历事件及其提醒可先按现有用户与父日程做归属预检；资产、文档等缺少可验证所有者的存量记录需列为待治理，不按名称或角色关系猜测。
 
-开发验证可运行 `bash server/datascope/verify-postgres.sh`：脚本用一次性容器和合成数据重放旧库预检、初始化与重复运行、异常回滚和跨租户关联约束；不连接生产配置。
+#### 日程和提醒归属预检（只读）
+
+```bash
+/app/server data-scope plan --config /app/config.yaml --module schedule
+```
+
+在同一个 PostgreSQL 只读快照中追加 `schedule` 报告，不执行初始化、回填或权限变更。默认 `plan` 不扫描日程表。`schedule.schema` 为 `available` 才有计数；`absent` 表示两张表均不存在，`partial` 表示表、必需列或关联所依赖的主键不完整。组织表缺少必要列时，仍可统计日程父子关系，但账号的组织归属保持未验证。受 RLS 策略筛选时命令报错，而不是把被隐藏的记录当作不存在。
+
+- `total` 含软删行，`softDeleted` 单独统计；`verified` 和问题计数只包含未软删记录。未通过的条数为 `total - softDeleted - verified`。
+- `ownerIssues` 区分无效用户 ID（`invalid_user_id`）、用户不存在（`missing_user`）、用户软删（`deleted_user`）和账号未启用（`inactive_user`，含冻结账号）。组织结构未齐备时记为 `organization_unverified`；结构齐备后区分未分配组织（`unassigned_organization`）、缺少主部门成员关系（`missing_primary_membership`）、归属冲突（`conflicting_organization`）及租户或主部门停用（`inactive_organization`）。
+- `notifications.parentIssues` 区分无效日程 ID（`invalid_schedule_id`）、无对应日程（`missing_schedule`）、日程软删（`deleted_schedule`）及父子用户不一致（`owner_mismatch`）。必须是同一个用户，仅属于同一租户或部门仍不算匹配；同一提醒可以同时计入 `ownerIssues` 和 `parentIssues`。
+- `verified` 表示用户已启用、租户及主部门有效、主关系唯一且吻合；提醒还要求父日程有效并属于同一用户。它不表示业务表已回填归属，也不表示行级隔离已启用。报告不输出用户、日程或提醒的 ID 与内容。
+
+开发验证可运行 `bash server/datascope/verify-postgres.sh`：脚本用一次性容器和合成数据重放组织初始化、重复运行、异常回滚和跨租户关联约束，并用编译后的命令核对日程和提醒的只读报告；不连接生产配置。
 
 ### 阶段 B：双写和观察
 

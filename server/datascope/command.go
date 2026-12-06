@@ -20,10 +20,10 @@ import (
 var ErrBootstrapConfirmation = errors.New("写入必须同时指定 --expect-db 和 --confirm-bootstrap")
 
 const usage = `用法：
-  server data-scope [plan] --config <配置路径>
+  server data-scope [plan] --config <配置路径> [--module schedule]
   server data-scope bootstrap --config <配置路径> --expect-db <数据库名> --confirm-bootstrap
 
-plan：只读统计 PostgreSQL 组织归属情况（默认）。
+plan：只读统计 PostgreSQL 组织归属情况（默认）；--module schedule 追加个人日程及提醒的归属预检。
 bootstrap：初始化单组织旧库的默认租户、根部门和账号归属，不改变读取权限。
 `
 
@@ -40,11 +40,21 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	path := flags.String("config", "", "runtime config path")
 	expected := flags.String("expect-db", "", "expected PostgreSQL database")
 	confirm := flags.Bool("confirm-bootstrap", false, "acknowledge organization writes")
+	module := flags.String("module", "", "optional read-only business module")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		_, err = io.WriteString(out, usage)
 		return err
 	} else if err != nil || flags.NArg() != 0 {
 		return errors.New("数据归属命令参数无效，请使用 data-scope --help")
+	}
+	var hasModule bool
+	flags.Visit(func(arg *flag.Flag) {
+		if arg.Name == "module" {
+			hasModule = true
+		}
+	})
+	if hasModule && (mode != "plan" || *module != "schedule") {
+		return errors.New("--module schedule 仅适用于只读 plan")
 	}
 	if mode == "bootstrap" && (strings.TrimSpace(*expected) == "" || !*confirm) {
 		return ErrBootstrapConfirmation
@@ -79,7 +89,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	if mode == "bootstrap" {
 		result, err = Bootstrap(ctx, db, *expected)
 	} else {
-		result, err = Inspect(ctx, db)
+		result, err = inspectPlan(ctx, db, *module == "schedule")
 	}
 	if err != nil {
 		if errors.Is(err, ErrDatabaseMismatch) || errors.Is(err, ErrUnsafeBootstrap) ||

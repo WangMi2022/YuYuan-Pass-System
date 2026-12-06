@@ -45,3 +45,18 @@ func TestCommandRedactsInvalidArguments(t *testing.T) {
 		t.Fatalf("expected a generic argument error without echoing user input: %v", err)
 	}
 }
+
+func TestModuleFlagOnlySupportsReadOnlySchedulePlan(t *testing.T) {
+	for _, args := range [][]string{
+		{"plan", "--config", "missing-fixture.yaml", "--module", "fixture-must-not-appear"},
+		{"plan", "--config", "missing-fixture.yaml", "--module="},
+		{"bootstrap", "--config", "missing-fixture.yaml", "--expect-db", "maa_datascope_test", "--confirm-bootstrap", "--module", "schedule"},
+		{"bootstrap", "--config", "missing-fixture.yaml", "--expect-db", "maa_datascope_test", "--confirm-bootstrap", "--module="},
+	} {
+		var output bytes.Buffer
+		err := Run(context.Background(), args, &output)
+		if err == nil || !strings.Contains(err.Error(), "--module schedule") || strings.Contains(err.Error(), "fixture-must-not-appear") || output.Len() != 0 {
+			t.Fatalf("expected module validation before opening config, got %v and %q", err, output.String())
+		}
+	}
+}
