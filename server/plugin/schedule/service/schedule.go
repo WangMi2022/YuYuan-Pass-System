@@ -251,10 +251,18 @@ func (s *workScheduleService) Notifications(ctx context.Context, userID uint, li
 		limit = 12
 	}
 
+	db := global.MAA_DB.WithContext(ctx)
+	if scheduleTenantInboxEnabled() {
+		return tenantScheduleNotifications(db, userID, limit)
+	}
+	return readScheduleNotifications(ownedScheduleNotifications(db, userID), limit)
+}
+
+func readScheduleNotifications(query *gorm.DB, limit int) (scheduleResponse.NotificationResult, error) {
+	result := scheduleResponse.NotificationResult{List: make([]scheduleResponse.NotificationItem, 0)}
 	// Keep the current unread-only inbox. Count and listing fork the same
 	// predicate so ordering and the page limit never affect the unread total.
-	unread := ownedScheduleNotifications(global.MAA_DB.WithContext(ctx), userID).
-		Where("work_schedule_notifications.read_at IS NULL").Session(&gorm.Session{})
+	unread := query.Where("work_schedule_notifications.read_at IS NULL").Session(&gorm.Session{})
 	if err := unread.Count(&result.UnreadCount).Error; err != nil {
 		return result, err
 	}
@@ -284,9 +292,17 @@ func (s *workScheduleService) MarkNotificationRead(ctx context.Context, userID, 
 	if userID == 0 || id == 0 {
 		return errors.New("提醒参数不正确")
 	}
+	db := global.MAA_DB.WithContext(ctx)
+	if scheduleTenantInboxEnabled() {
+		return markTenantInbox(db, userID, id)
+	}
+	return markScheduleNotificationRead(ownedScheduleNotifications(db, userID).
+		Where("work_schedule_notifications.id = ?", id))
+}
+
+func markScheduleNotificationRead(query *gorm.DB) error {
 	now := time.Now()
-	target := ownedScheduleNotifications(global.MAA_DB.WithContext(ctx), userID).
-		Where("work_schedule_notifications.id = ?", id).Session(&gorm.Session{})
+	target := query.Session(&gorm.Session{})
 	result := target.Where("work_schedule_notifications.read_at IS NULL").Update("read_at", now)
 	if result.Error != nil {
 		return result.Error
@@ -308,7 +324,11 @@ func (s *workScheduleService) MarkAllNotificationsRead(ctx context.Context, user
 	if userID == 0 {
 		return errors.New("用户未登录")
 	}
-	return ownedScheduleNotifications(global.MAA_DB.WithContext(ctx), userID).
+	db := global.MAA_DB.WithContext(ctx)
+	if scheduleTenantInboxEnabled() {
+		return markTenantInbox(db, userID, 0)
+	}
+	return ownedScheduleNotifications(db, userID).
 		Where("work_schedule_notifications.read_at IS NULL").
 		Update("read_at", time.Now()).Error
 }
