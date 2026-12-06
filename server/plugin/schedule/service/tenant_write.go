@@ -27,21 +27,6 @@ type tenantScheduleInsert struct {
 	TenantID int64 `gorm:"column:tenant_id"`
 }
 
-// Match the active actor and primary membership requirements of the ownership
-// plan. Lock all matching rows until the new schedule has been inserted.
-const lockScheduleActorTenant = `
-SELECT u.tenant_id
-FROM sys_users u
-JOIN sys_tenants t ON t.id = u.tenant_id
-JOIN sys_departments d ON d.id = u.primary_department_id AND d.tenant_id = u.tenant_id
-JOIN sys_user_departments m ON m.user_id = u.id AND m.tenant_id = u.tenant_id
-    AND m.department_id = u.primary_department_id AND m.is_primary
-WHERE u.id = $1 AND u.deleted_at IS NULL AND u.enable = 1
-    AND u.tenant_id > 0 AND u.primary_department_id > 0
-    AND t.status = 'active' AND d.status = 'active'
-    AND (SELECT count(*) FROM sys_user_departments p WHERE p.user_id = u.id AND p.is_primary) = 1
-FOR SHARE OF u, t, d, m`
-
 func withinScheduleTenantWrite(db *gorm.DB, write func(*gorm.DB) error) error {
 	if db.Dialector.Name() != "postgres" {
 		return errors.New("日程租户双写需要 PostgreSQL")
@@ -56,13 +41,9 @@ func withinScheduleTenantWrite(db *gorm.DB, write func(*gorm.DB) error) error {
 
 // A retry reads before inserting; a real insert error is never treated as a
 // successful retry. This avoids dialect-specific duplicate-error/upsert behavior.
-func reuseScheduleRecord(db *gorm.DB, schedule *model.WorkSchedule, tenantID int64) (bool, error) {
-	query := ownedScheduleQuery(db, schedule.UserID).Where("client_key = ?", schedule.ClientKey)
-	if tenantID > 0 {
-		query = query.Where("tenant_id = ?", tenantID)
-	}
+func reuseScheduleRecord(query *gorm.DB, schedule *model.WorkSchedule) (bool, error) {
 	var existing model.WorkSchedule
-	err := query.First(&existing).Error
+	err := query.Where("client_key = ?", schedule.ClientKey).First(&existing).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
@@ -76,27 +57,31 @@ func reuseScheduleRecord(db *gorm.DB, schedule *model.WorkSchedule, tenantID int
 func createScheduleRecord(db *gorm.DB, schedule *model.WorkSchedule, reuseExisting bool) error {
 	if !scheduleTenantDualWriteEnabled() {
 		if reuseExisting {
-			if found, err := reuseScheduleRecord(db, schedule, 0); err != nil || found {
+			if found, err := reuseScheduleRecord(ownedScheduleQuery(db, schedule.UserID), schedule); err != nil || found {
 				return err
 			}
 		}
 		return db.Create(schedule).Error
 	}
 	return withinScheduleTenantWrite(db, func(tx *gorm.DB) error {
-		var tenantID int64
-		err := tx.Statement.ConnPool.QueryRowContext(tx.Statement.Context, lockScheduleActorTenant, schedule.UserID).Scan(&tenantID)
-		if errors.Is(err, sql.ErrNoRows) {
+		scope, err := datascope.ResolvePersonalWrite(tx.Statement.Context, tx, schedule.UserID)
+		if errors.Is(err, datascope.ErrPersonalOwnerUnverified) {
 			return errScheduleOwnerUnverified
 		}
 		if err != nil {
 			return err
 		}
 		if reuseExisting {
-			if found, err := reuseScheduleRecord(tx, schedule, tenantID); err != nil || found {
+			query, err := scope.Restrict(ownedScheduleQuery(tx, scope.UserID()))
+			if err != nil {
+				return err
+			}
+			if found, err := reuseScheduleRecord(query, schedule); err != nil || found {
 				return err
 			}
 		}
-		row := tenantScheduleInsert{WorkSchedule: *schedule, TenantID: tenantID}
+		schedule.UserID = scope.UserID()
+		row := tenantScheduleInsert{WorkSchedule: *schedule, TenantID: scope.TenantID()}
 		if err := tx.Table(schedule.TableName()).Create(&row).Error; err != nil {
 			return err
 		}
