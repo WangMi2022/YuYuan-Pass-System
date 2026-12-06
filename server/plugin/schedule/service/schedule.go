@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -225,6 +226,11 @@ func (s *workScheduleService) ImportLegacy(ctx context.Context, userID uint, pay
 		prepared = append(prepared, schedule)
 	}
 
+	// Deduplicate before sorting so the first browser entry still wins. All
+	// overlapping batches then compete for unique client keys in the same order.
+	slices.SortFunc(prepared, func(a, b model.WorkSchedule) int {
+		return strings.Compare(a.ClientKey, b.ClientKey)
+	})
 	created := 0
 	err := global.MAA_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, schedule := range prepared {
@@ -239,7 +245,10 @@ func (s *workScheduleService) ImportLegacy(ctx context.Context, userID uint, pay
 		}
 		return nil
 	})
-	return created, err
+	if err != nil {
+		return 0, err
+	}
+	return created, nil
 }
 
 // ownedScheduleNotifications is the inbox scope for both reads and updates.

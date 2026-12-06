@@ -396,4 +396,10 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 	t.Run("reminders recheck the current parent after waiting", func(t *testing.T) {
 		verifyTenantReminderRecheck(t, ctx, db, cfg)
 	})
+	t.Run("legacy imports expose only successful transaction counts", func(t *testing.T) {
+		verifyLegacyImportTransactions(t, ctx, db)
+	})
+	t.Run("overlapping reverse legacy imports commit without a lock cycle", func(t *testing.T) {
+		verifyLegacyImportConcurrency(t, ctx, db, cfg)
+	})
 }
