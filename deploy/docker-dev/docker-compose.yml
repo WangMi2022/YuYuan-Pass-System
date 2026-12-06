@@ -5,7 +5,9 @@ services:
     image: ${SERVER_IMAGE:-mit-assets-admin-server:dev}
     container_name: ${SERVER_CONTAINER:-maa-server-dev}
     build:
-      context: ../..
+      context: ${MAA_BUILD_CONTEXT:-../..}
+      args:
+        MAA_IMAGE_REVISION: ${MAA_IMAGE_REVISION:-unknown}
       dockerfile: deploy/docker-dev/server.Dockerfile
     restart: unless-stopped
     environment:
@@ -30,7 +32,9 @@ services:
     image: ${WEB_IMAGE:-mit-assets-admin-web:dev}
     container_name: ${WEB_CONTAINER:-maa-web-dev}
     build:
-      context: ../..
+      context: ${MAA_BUILD_CONTEXT:-../..}
+      args:
+        MAA_IMAGE_REVISION: ${MAA_IMAGE_REVISION:-unknown}
       dockerfile: deploy/docker-dev/web.Dockerfile
     restart: unless-stopped
     depends_on:

@@ -18,6 +18,8 @@ COPY web/ ./
 RUN npm run build
 
 FROM ${NGINX_IMAGE} AS runtime
+ARG MAA_IMAGE_REVISION=unknown
+LABEL org.opencontainers.image.revision=${MAA_IMAGE_REVISION}
 WORKDIR /usr/share/nginx/html
 COPY deploy/docker-dev/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html

@@ -712,11 +712,12 @@ func (InvoiceService) Dashboard(scope AccessScope) (invoiceResponse.Dashboard, e
 
 	now := time.Now()
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).AddDate(0, -11, 0)
-	trendMap := map[string]*invoiceResponse.MonthlySummary{}
-	for index := 0; index < 12; index++ {
+	result.MonthlyTrend = make([]invoiceResponse.MonthlySummary, 12)
+	monthIndex := make(map[string]int, len(result.MonthlyTrend))
+	for index := range result.MonthlyTrend {
 		month := start.AddDate(0, index, 0).Format("2006-01")
-		result.MonthlyTrend = append(result.MonthlyTrend, invoiceResponse.MonthlySummary{Month: month})
-		trendMap[month] = &result.MonthlyTrend[len(result.MonthlyTrend)-1]
+		result.MonthlyTrend[index].Month = month
+		monthIndex[month] = index
 	}
 	monthExpression, canAggregate := invoiceMonthExpression(db)
 	if canAggregate {
@@ -732,9 +733,9 @@ func (InvoiceService) Dashboard(scope AccessScope) (invoiceResponse.Dashboard, e
 			return result, err
 		}
 		for _, row := range trendRows {
-			if item := trendMap[row.Month]; item != nil {
-				item.Count = row.Count
-				item.TotalCents = row.TotalCents
+			if index, ok := monthIndex[row.Month]; ok {
+				result.MonthlyTrend[index].Count = row.Count
+				result.MonthlyTrend[index].TotalCents = row.TotalCents
 			}
 		}
 	} else {
@@ -748,9 +749,9 @@ func (InvoiceService) Dashboard(scope AccessScope) (invoiceResponse.Dashboard, e
 			return result, err
 		}
 		for _, row := range trendRows {
-			if item := trendMap[row.IssueDate.Format("2006-01")]; item != nil {
-				item.Count++
-				item.TotalCents += row.TotalCents
+			if index, ok := monthIndex[row.IssueDate.Format("2006-01")]; ok {
+				result.MonthlyTrend[index].Count++
+				result.MonthlyTrend[index].TotalCents += row.TotalCents
 			}
 		}
 	}

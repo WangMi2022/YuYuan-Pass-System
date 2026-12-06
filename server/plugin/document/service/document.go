@@ -7,7 +7,6 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,13 +16,16 @@ import (
 	documentRequest "github.com/WangMi2022/mit-assets-admin/server/plugin/document/model/request"
 	documentResponse "github.com/WangMi2022/mit-assets-admin/server/plugin/document/model/response"
 	"github.com/WangMi2022/mit-assets-admin/server/utils/upload"
-	"github.com/minio/minio-go/v7"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
 
 var Document = new(documentService)
 
-type documentService struct{}
+type documentService struct {
+	// Unmanaged providers retain their existing upload API, but cannot be used by cleanup.
+	providerForUpload func(string) upload.OSS
+}
 
 const (
 	maxDocumentSize       = 100 << 20 // 100MB
@@ -74,23 +76,6 @@ func buildInitialContent(file *multipart.FileHeader, ext string) string {
 	return text
 }
 
-func safeLocalPath(storePath, key string) (string, error) {
-	if strings.TrimSpace(key) == "" {
-		return "", errors.New("文件Key为空")
-	}
-	cleanKey := filepath.Clean(strings.TrimLeft(strings.ReplaceAll(key, "\\", "/"), "/"))
-	if cleanKey == "." || strings.HasPrefix(cleanKey, "..") {
-		return "", errors.New("非法文件路径")
-	}
-	base := filepath.Clean(storePath)
-	fullPath := filepath.Join(base, cleanKey)
-	rel, err := filepath.Rel(base, fullPath)
-	if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
-		return "", errors.New("非法文件路径")
-	}
-	return fullPath, nil
-}
-
 func documentContentType(ext, fallback string) string {
 	if fallback = strings.TrimSpace(fallback); fallback != "" && fallback != "application/octet-stream" {
 		return fallback
@@ -133,26 +118,41 @@ func (s *documentService) Upload(file *multipart.FileHeader) (model.Document, er
 	if _, ok := allowedDocumentExt[ext]; !ok {
 		return doc, errors.New("仅支持 txt、md、html、json、csv、doc、docx、pdf、xls、xlsx 等文档格式")
 	}
-	content := buildInitialContent(file, ext)
-	fileURL, key, err := upload.NewOss().UploadFile(file)
+	cfg := global.MAA_CONFIG
+	kind := activeDocumentStorage(cfg)
+	location, fileURL, key, err := s.uploadDocumentObject(cfg, kind, file, ext)
 	if err != nil {
 		return doc, err
 	}
+	content := buildInitialContent(file, ext)
 	doc = model.Document{
-		Title:        trimTitle(file.Filename),
-		OriginalName: file.Filename,
-		FileExt:      strings.TrimPrefix(ext, "."),
-		FileSize:     file.Size,
-		MimeType:     file.Header.Get("Content-Type"),
-		StorageType:  global.MAA_CONFIG.System.OssType,
-		FileKey:      key,
-		FileURL:      fileURL,
-		Content:      content,
-		Editable:     true,
+		Title:           trimTitle(file.Filename),
+		OriginalName:    file.Filename,
+		FileExt:         strings.TrimPrefix(ext, "."),
+		FileSize:        file.Size,
+		MimeType:        file.Header.Get("Content-Type"),
+		StorageType:     kind,
+		StorageLocation: location,
+		FileKey:         key,
+		FileURL:         fileURL,
+		Content:         content,
+		Editable:        true,
 	}
 	if err := global.MAA_DB.Create(&doc).Error; err != nil {
-		_ = upload.NewOss().DeleteFile(key)
-		return doc, err
+		if kind == "local" || kind == "minio" {
+			job := newFileCleanupJob(doc)
+			ctx, cancel := context.WithTimeout(context.Background(), fileCleanupTimeout)
+			defer cancel()
+			if removeDocumentObject(ctx, job) != nil {
+				// If the database is available, retain a failed compensating cleanup too.
+				if queueErr := global.MAA_DB.Create(&job).Error; queueErr != nil && global.MAA_LOG != nil {
+					global.MAA_LOG.Warn("文档上传失败后的原文件清理任务入队失败")
+				}
+			}
+		} else if global.MAA_LOG != nil {
+			global.MAA_LOG.Warn("文档记录保存失败，请人工核对原文件", zap.String("storageType", kind))
+		}
+		return model.Document{}, err
 	}
 	return doc, nil
 }
@@ -220,42 +220,18 @@ func (s *documentService) OpenFile(id uint) (model.Document, io.ReadCloser, stri
 		return doc, nil, "", errors.New("文档原文件不存在")
 	}
 	contentType := documentContentType(doc.FileExt, doc.MimeType)
-	storageType := strings.TrimSpace(doc.StorageType)
-	if storageType == "" {
-		storageType = global.MAA_CONFIG.System.OssType
+	cfg := global.MAA_CONFIG
+	original := doc
+	original.StorageType = strings.TrimSpace(doc.StorageType)
+	if original.StorageType == "" {
+		original.StorageType = activeDocumentStorage(cfg)
 	}
-
-	switch storageType {
-	case "local":
-		fullPath, err := safeLocalPath(global.MAA_CONFIG.Local.StorePath, doc.FileKey)
-		if err != nil {
-			return doc, nil, "", err
+	if original.StorageType == "local" || original.StorageType == "minio" {
+		if strings.TrimSpace(original.FileKey) == "" {
+			return doc, nil, "", errors.New("文档原文件不存在")
 		}
-		file, err := os.Open(fullPath)
-		if err != nil {
-			return doc, nil, "", err
-		}
-		return doc, file, contentType, nil
-	case "minio":
-		client, err := upload.GetMinio(
-			global.MAA_CONFIG.Minio.Endpoint,
-			global.MAA_CONFIG.Minio.AccessKeyId,
-			global.MAA_CONFIG.Minio.AccessKeySecret,
-			global.MAA_CONFIG.Minio.BucketName,
-			global.MAA_CONFIG.Minio.UseSSL,
-		)
-		if err != nil {
-			return doc, nil, "", err
-		}
-		object, err := client.Client.GetObject(context.Background(), global.MAA_CONFIG.Minio.BucketName, doc.FileKey, minio.GetObjectOptions{})
-		if err != nil {
-			return doc, nil, "", err
-		}
-		if _, err = object.Stat(); err != nil {
-			_ = object.Close()
-			return doc, nil, "", err
-		}
-		return doc, object, contentType, nil
+		object, err := openDocumentObject(context.Background(), original, cfg)
+		return doc, object, contentType, err
 	}
 
 	if strings.HasPrefix(doc.FileURL, "http://") || strings.HasPrefix(doc.FileURL, "https://") {
@@ -281,15 +257,28 @@ func (s *documentService) Delete(id uint) error {
 	if id == 0 {
 		return errors.New("缺少文档 ID")
 	}
-	var doc model.Document
-	if err := global.MAA_DB.First(&doc, id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	cfg := global.MAA_CONFIG
+	return global.MAA_DB.Transaction(func(tx *gorm.DB) error {
+		var doc model.Document
+		if err := tx.First(&doc, id).Error; err != nil {
 			return err
 		}
-		return err
-	}
-	if doc.FileKey != "" {
-		_ = upload.NewOss().DeleteFile(doc.FileKey)
-	}
-	return global.MAA_DB.Delete(&doc).Error
+		if doc.FileKey != "" {
+			if err := pinDocumentCleanupLocation(&doc, cfg); err != nil {
+				return err
+			}
+		}
+		result := tx.Delete(&doc)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if doc.FileKey != "" {
+			job := newFileCleanupJob(doc)
+			return tx.Create(&job).Error
+		}
+		return nil
+	})
 }

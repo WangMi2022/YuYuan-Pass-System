@@ -54,13 +54,10 @@ case "$url" in
     content_type="application/json"
     body='"ok"'
     ;;
-  http://server.test/init/checkdb)
+  http://server.test/ready)
+    [ "$scenario" = "db-not-ready" ] && fail_request
     content_type="application/json"
-    if [ "$scenario" = "db-not-ready" ]; then
-      body='{"code":0,"data":{"needInit":true}}'
-    else
-      body='{"code":0,"data":{"needInit":false}}'
-    fi
+    body='"ok"'
     ;;
   http://web.test/)
     content_type="text/html; charset=utf-8"

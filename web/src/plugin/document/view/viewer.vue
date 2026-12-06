@@ -223,10 +223,10 @@
                       />
                       <el-alert v-if="excelParseError" class="excel-tip" type="warning" :closable="false" show-icon :title="excelParseError" />
 
-                      <div v-if="excelState.spreadsheetData.length" class="excel-readonly-preview">
+                      <div v-if="excelWorkbook.sheets.length" class="excel-readonly-preview">
                         <SpreadsheetEditor
-                          :key="`excel-preview-${editor.ID}-${excelState.spreadsheetData.length}`"
-                          :model-value="excelState.spreadsheetData"
+                          :key="`excel-preview-${editor.ID}-${excelWorkbook.sheets.length}`"
+                          :model-value="excelWorkbook.sheets"
                           readonly
                         />
                       </div>
@@ -325,7 +325,7 @@
       <div class="excel-dialog-body">
         <SpreadsheetEditor
           v-if="excelEditorVisible"
-          :model-value="excelState.spreadsheetData"
+          :model-value="excelWorkbook.sheets"
           @update:model-value="updateSpreadsheetData"
         />
       </div>
@@ -344,7 +344,7 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Close, Delete, Document, Download, Edit, Grid, Reading, Refresh, Search, Tickets, UploadFilled } from '@element-plus/icons-vue'
@@ -354,6 +354,8 @@ import AppPageHeader from '@/components/page/AppPageHeader.vue'
 import AppEmptyState from '@/components/page/AppEmptyState.vue'
 import PdfPreview from '@/components/office/PdfPreview.vue'
 import { usePagedList } from '@/hooks/usePagedList'
+import { createBlankSpreadsheetSheet } from '../utils/spreadsheet'
+import { isExcelContentTooLarge, parseStoredExcelContent, serializeExcelContent, workbookToSpreadsheetData } from '../utils/spreadsheetContent'
 
 const RichEdit = defineAsyncComponent(() => import('@/components/richtext/rich-edit.vue'))
 const SpreadsheetEditor = defineAsyncComponent(() => import('@/plugin/document/components/SpreadsheetEditor.vue'))
@@ -382,10 +384,9 @@ const activePane = ref('preview')
 const editingStarted = ref(false)
 const current = ref({})
 const editor = reactive({ ID: 0, title: '', content: '', remarks: '' })
-const excelState = reactive({ sheets: [], activeSheet: '', spreadsheetData: [] })
+const excelWorkbook = shallowRef({ sheets: [] })
 const excelLoading = ref(false)
 const excelParseError = ref('')
-const excelDirty = ref(false)
 const excelHasStoredContent = ref(false)
 const excelEditorVisible = ref(false)
 const wordLoading = ref(false)
@@ -481,212 +482,27 @@ const richEditorHeight = computed(() => {
 })
 
 
-const excelStoredType = 'asset-center-excel-v1'
-const spreadsheetStoredType = 'asset-center-spreadsheet-v2'
-const normalizeExcelRows = (rows = []) => {
-  const normalized = (Array.isArray(rows) ? rows : [])
-    .map((row) => (Array.isArray(row) ? row : [row]).map((cell) => cell == null ? '' : String(cell)))
-    .filter((row) => row.some((cell) => String(cell || '').trim() !== ''))
-  if (!normalized.length) normalized.push([''])
-  return normalized
-}
-
-const createBlankSpreadsheetSheet = (name = 'Sheet1') => ({
-  name,
-  rows: { len: 100 },
-  cols: { len: 26 },
-  merges: [],
-  styles: [],
-  validations: [],
-  freeze: 'A1'
-})
-
-const rowsToSpreadsheetSheet = (sheet, index = 0) => {
-  const rows = normalizeExcelRows(sheet?.rows)
-  const rowData = { len: Math.max(100, rows.length + 20) }
-  let maxCol = 26
-  rows.forEach((row, rowIndex) => {
-    const cells = {}
-    row.forEach((cell, colIndex) => {
-      maxCol = Math.max(maxCol, colIndex + 1)
-      if (String(cell || '') !== '') {
-        cells[colIndex] = { text: String(cell) }
-      }
-    })
-    if (Object.keys(cells).length) {
-      rowData[rowIndex] = { cells }
-    }
-  })
-  return {
-    ...createBlankSpreadsheetSheet(String(sheet?.name || `Sheet${index + 1}`)),
-    rows: rowData,
-    cols: { len: maxCol }
-  }
-}
-
-const spreadsheetSheetToRows = (sheet) => {
-  const rowsObj = sheet?.rows || {}
-  const rows = []
-  Object.keys(rowsObj).forEach((rowKey) => {
-    const rowIndex = Number(rowKey)
-    if (Number.isNaN(rowIndex)) return
-    const row = []
-    const cells = rowsObj[rowKey]?.cells || {}
-    Object.keys(cells).forEach((colKey) => {
-      const colIndex = Number(colKey)
-      if (Number.isNaN(colIndex)) return
-      row[colIndex] = cells[colKey]?.text == null ? '' : String(cells[colKey].text)
-    })
-    rows[rowIndex] = row
-  })
-  return normalizeExcelRows(rows)
-}
-
-const normalizeSpreadsheetData = (sheets = []) => {
-  const source = Array.isArray(sheets) && sheets.length ? sheets : [createBlankSpreadsheetSheet()]
-  return source.map((sheet, index) => {
-    if (Array.isArray(sheet?.rows)) {
-      return rowsToSpreadsheetSheet(sheet, index)
-    }
-    const rows = sheet?.rows && typeof sheet.rows === 'object' ? { ...sheet.rows } : { len: 100 }
-    const cols = sheet?.cols && typeof sheet.cols === 'object' ? { ...sheet.cols } : { len: 26 }
-    rows.len = Math.max(Number(rows.len || 0), 100)
-    cols.len = Math.max(Number(cols.len || 0), 26)
-    return {
-      ...createBlankSpreadsheetSheet(String(sheet?.name || `Sheet${index + 1}`)),
-      ...sheet,
-      name: String(sheet?.name || `Sheet${index + 1}`),
-      rows,
-      cols,
-      merges: Array.isArray(sheet?.merges) ? sheet.merges : [],
-      styles: Array.isArray(sheet?.styles) ? sheet.styles : [],
-      validations: Array.isArray(sheet?.validations) ? sheet.validations : [],
-      freeze: sheet?.freeze || 'A1'
-    }
-  })
-}
-
-const workbookToSpreadsheetData = (workbook) => {
-  const sheets = []
-  workbook.worksheets.forEach((worksheet, sheetIndex) => {
-    const sheet = createBlankSpreadsheetSheet(worksheet.name || `Sheet${sheetIndex + 1}`)
-    const rows = { len: Math.max(100, Number(worksheet.rowCount || 0) + 20) }
-    const cols = { len: Math.max(26, Number(worksheet.columnCount || 0) + 6) }
-    const styles = []
-    const styleIndexMap = new Map()
-    const colorFromExcel = (color) => {
-      const value = String(color?.argb || '').trim()
-      return value.length >= 6 ? `#${value.slice(-6)}` : ''
-    }
-    const styleOfCell = (cell) => {
-      if (!cell?.font && !cell?.fill && !cell?.alignment) return undefined
-      const style = {
-        bgcolor: colorFromExcel(cell.fill?.fgColor) || '#ffffff',
-        align: ['left', 'center', 'right'].includes(cell.alignment?.horizontal) ? cell.alignment.horizontal : 'left',
-        valign: ['top', 'bottom'].includes(cell.alignment?.vertical) ? cell.alignment.vertical : 'middle',
-        textwrap: !!cell.alignment?.wrapText,
-        color: colorFromExcel(cell.font?.color) || '#111827',
-        font: {
-          name: cell.font?.name || 'Microsoft YaHei',
-          size: Number(cell.font?.size || 10),
-          bold: !!cell.font?.bold,
-          italic: !!cell.font?.italic
-        }
-      }
-      const key = JSON.stringify(style)
-      if (!styleIndexMap.has(key)) {
-        styleIndexMap.set(key, styles.length)
-        styles.push(style)
-      }
-      return styleIndexMap.get(key)
-    }
-    worksheet.columns.forEach((column, index) => {
-      const width = Number(column?.width || 0)
-      if (width > 0) cols[index] = { width: Math.max(60, Math.round(width * 8)) }
-    })
-    worksheet.eachRow({ includeEmpty: true }, (row, rowIndex) => {
-      if (row.height) rows[rowIndex - 1] = { height: Math.max(24, Math.round(row.height * 1.33)) }
-      const cells = {}
-      row.eachCell({ includeEmpty: true }, (cell, columnIndex) => {
-        const text = cell.text == null ? '' : String(cell.text)
-        const style = styleOfCell(cell)
-        if (text !== '' || style !== undefined) {
-          cells[columnIndex - 1] = { text }
-          if (style !== undefined) cells[columnIndex - 1].style = style
-        }
-      })
-      if (Object.keys(cells).length) rows[rowIndex - 1] = { ...(rows[rowIndex - 1] || {}), cells }
-    })
-    sheet.merges = Array.isArray(worksheet.model?.merges) ? worksheet.model.merges : []
-    sheet.rows = rows
-    sheet.cols = cols
-    sheet.styles = styles
-    sheets.push(sheet)
-  })
-  return normalizeSpreadsheetData(sheets)
-}
-
 const resetExcelEditor = () => {
-  excelState.sheets = []
-  excelState.activeSheet = ''
-  excelState.spreadsheetData = []
+  excelWorkbook.value = { sheets: [] }
   excelParseError.value = ''
-  excelDirty.value = false
   excelHasStoredContent.value = false
 }
 
-const parseStoredExcelContent = (content) => {
-  const text = String(content || '').trim()
-  if (!text) return null
-  try {
-    const data = JSON.parse(text)
-    if (data?.type === spreadsheetStoredType && Array.isArray(data.sheets)) {
-      return normalizeSpreadsheetData(data.sheets)
-    }
-    if (data?.type === excelStoredType && Array.isArray(data.sheets)) {
-      return normalizeSpreadsheetData(data.sheets.map((sheet, index) => ({
-        name: String(sheet?.name || `Sheet${index + 1}`),
-        rows: normalizeExcelRows(sheet?.rows)
-      })))
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
 const hydrateExcelFromStoredContent = (content) => {
-  const sheets = parseStoredExcelContent(content)
-  if (!sheets) {
+  const workbook = parseStoredExcelContent(content)
+  if (!workbook) {
     resetExcelEditor()
     return false
   }
-  const spreadsheetData = normalizeSpreadsheetData(sheets)
-  excelState.spreadsheetData = spreadsheetData
-  excelState.sheets = spreadsheetData.map((sheet) => ({ name: sheet.name, rows: spreadsheetSheetToRows(sheet) }))
-  excelState.activeSheet = spreadsheetData[0]?.name || ''
+  excelWorkbook.value = workbook
   excelParseError.value = ''
-  excelDirty.value = false
   excelHasStoredContent.value = true
   return true
 }
 
-const markExcelDirty = () => {
-  excelDirty.value = true
-}
-
-const serializeExcelContent = () => JSON.stringify({
-  type: spreadsheetStoredType,
-  sheets: normalizeSpreadsheetData(excelState.spreadsheetData)
-}, null, 2)
-
 const applyExcelSheets = (sheets) => {
-  const spreadsheetData = normalizeSpreadsheetData(sheets)
-  excelState.spreadsheetData = spreadsheetData
-  excelState.sheets = spreadsheetData.map((sheet) => ({ name: sheet.name, rows: spreadsheetSheetToRows(sheet) }))
-  excelState.activeSheet = spreadsheetData[0]?.name || ''
+  updateSpreadsheetData(sheets)
   excelParseError.value = ''
-  excelDirty.value = false
 }
 
 const parseExcelArrayBuffer = async (arrayBuffer, force = false) => {
@@ -711,23 +527,18 @@ const parseExcelArrayBuffer = async (arrayBuffer, force = false) => {
     excelHasStoredContent.value = false
   } catch (error) {
     excelParseError.value = 'Excel 原文件解析失败，请确认文件格式是否正确；仍可手动新增行列维护在线版本。'
-    if (!excelState.spreadsheetData.length) applyExcelSheets([createBlankSpreadsheetSheet()])
+    if (!excelWorkbook.value.sheets.length) applyExcelSheets([createBlankSpreadsheetSheet()])
   } finally {
     excelLoading.value = false
   }
 }
 
-const updateSpreadsheetData = (data) => {
-  const previousActiveSheet = excelState.activeSheet
-  const spreadsheetData = normalizeSpreadsheetData(data)
-  excelState.spreadsheetData = spreadsheetData
-  excelState.sheets = spreadsheetData.map((sheet) => ({ name: sheet.name, rows: spreadsheetSheetToRows(sheet) }))
-  excelState.activeSheet = spreadsheetData.find((sheet) => sheet.name === previousActiveSheet)?.name || spreadsheetData[0]?.name || ''
-  markExcelDirty()
+const updateSpreadsheetData = (sheets) => {
+  excelWorkbook.value = { ...excelWorkbook.value, sheets }
 }
 
 const openExcelEditor = () => {
-  if (!excelState.spreadsheetData.length) applyExcelSheets([createBlankSpreadsheetSheet()])
+  if (!excelWorkbook.value.sheets.length) applyExcelSheets([createBlankSpreadsheetSheet()])
   excelEditorVisible.value = true
 }
 
@@ -900,7 +711,7 @@ const startEditing = async () => {
   if (!editor.ID) return
   editingStarted.value = true
   activePane.value = 'edit'
-  if (isExcelPreview.value && !excelState.spreadsheetData.length) {
+  if (isExcelPreview.value && !excelWorkbook.value.sheets.length) {
     await loadExcelFromOriginal(false)
   }
   if (isDocxPreview.value && !String(editor.content || '').trim()) {
@@ -950,7 +761,16 @@ const saveDocument = async () => {
     return false
   }
   if (isExcelPreview.value) {
-    editor.content = serializeExcelContent()
+    if (excelLoading.value || (!excelHasStoredContent.value && previewLoading.value)) {
+      ElMessage.warning('请等待原始工作簿解析完成后再保存')
+      return false
+    }
+    const content = serializeExcelContent(excelWorkbook.value)
+    if (isExcelContentTooLarge(content)) {
+      ElMessage.warning('在线工作簿超过 2 MB，未保存。原始文件和现有在线版本均保留。')
+      return false
+    }
+    editor.content = content
   }
   saving.value = true
   try {

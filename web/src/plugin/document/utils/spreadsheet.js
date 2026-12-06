@@ -203,6 +203,10 @@ export const resolveCellStyle = (sheet, rowIndex, columnIndex, mergeInfo = null)
   return css
 }
 
+export const createBlankSpreadsheetSheet = (name = 'Sheet1') => ({
+  name, rows: { len: 100 }, cols: { len: 26 }, merges: [], styles: [], validations: [], freeze: 'A1'
+})
+
 export const createBlankSheet = (name = 'Sheet1', options = {}) => {
   const cryptoObj = resolveCrypto(options)
   const values = Array.from({ length: MINIMUM_ROWS }, () => Array.from({ length: MINIMUM_COLUMNS }, () => ''))
@@ -215,7 +219,9 @@ export const createBlankSheet = (name = 'Sheet1', options = {}) => {
     colWidths: Array.from({ length: MINIMUM_COLUMNS }, () => DEFAULT_COLUMN_WIDTH),
     rowHeights: Array.from({ length: MINIMUM_ROWS }, () => DEFAULT_ROW_HEIGHT),
     merges: [],
-    source: { name, rows: { len: 100 }, cols: { len: 26 }, merges: [], styles: [], validations: [], freeze: 'A1' }
+    initialRowCount: MINIMUM_ROWS,
+    initialColWidths: Array.from({ length: MINIMUM_COLUMNS }, () => DEFAULT_COLUMN_WIDTH),
+    source: createBlankSpreadsheetSheet(name)
   }
 }
 
@@ -254,7 +260,9 @@ export const toEditableSheet = (source, index = 0, options = {}) => {
   const rows = source?.rows && typeof source.rows === 'object' ? source.rows : {}
   const rawMerges = Array.isArray(source?.merges) ? source.merges : []
   const usedRows = countUsedRows(rows, rawMerges)
-  const usedCols = countUsedColumns(rows, rawMerges)
+  const usedCols = Object.keys(source?.cols || {}).reduce((maximum, key) => (
+    key === 'len' ? maximum : Math.max(maximum, Number(key) + 1 || 0)
+  ), countUsedColumns(rows, rawMerges))
   const rowCount = Math.min(MAXIMUM_ROWS, Math.max(MINIMUM_ROWS, usedRows))
   const columnCount = Math.min(MAXIMUM_COLUMNS, Math.max(MINIMUM_COLUMNS, usedCols))
   const mergeLayout = buildMergeLayout(rawMerges, rowCount, columnCount)
@@ -289,55 +297,55 @@ export const toEditableSheet = (source, index = 0, options = {}) => {
     colWidths,
     rowHeights,
     merges: mergeLayout.list.map((item) => item.raw),
-    source: clone(source || createBlankSheet(undefined, { crypto: cryptoObj }).source)
+    initialRowCount: rowCount,
+    initialColWidths: colWidths.slice(),
+    source: clone(source || createBlankSpreadsheetSheet())
   }
 }
 
 export const sheetPayload = (sheet) => {
-  const source = clone(sheet.source || {})
-  const originalRows = source.rows && typeof source.rows === 'object' ? source.rows : {}
-  const mergeLayout = buildMergeLayout(sheet.merges || source.merges || [], sheet.rowCount, sheet.columnCount)
-  const rows = { len: Math.max(100, sheet.rowCount) }
+  const { source, initialRowCount, initialColWidths } = sheet
+  const { covered } = buildMergeLayout(sheet.merges, sheet.rowCount, sheet.columnCount)
+  let rows
+  let cols
 
+  // The viewport contains synthetic padding, display widths, and clipped merges.
+  // Persist only edits against the original sparse worksheet, never the projection.
   for (let rowIndex = 0; rowIndex < sheet.rowCount; rowIndex += 1) {
-    const originalRow = originalRows[rowIndex] && typeof originalRows[rowIndex] === 'object' ? clone(originalRows[rowIndex]) : {}
-    const originalCells = originalRow.cells && typeof originalRow.cells === 'object' ? originalRow.cells : {}
-    const cells = {}
-    for (let columnIndex = 0; columnIndex < sheet.columnCount; columnIndex += 1) {
-      const coveredBy = mergeLayout.covered.get(`${rowIndex}:${columnIndex}`)
-      const masterText = coveredBy
-        ? String(sheet.values[coveredBy.startRow]?.[coveredBy.startCol] ?? '')
-        : String(sheet.values[rowIndex]?.[columnIndex] ?? '')
-      const originalCell = originalCells[columnIndex] && typeof originalCells[columnIndex] === 'object' ? clone(originalCells[columnIndex]) : {}
-      if (masterText !== '' || Object.keys(originalCell).length > 0) {
-        cells[columnIndex] = { ...originalCell, text: masterText }
-      }
+    const originalRow = source.rows?.[rowIndex]
+    const originalCells = originalRow?.cells
+    let cells
+    for (let colIndex = 0; colIndex < sheet.columnCount; colIndex += 1) {
+      // A covered cell displays the master's text; it has no independent text edit.
+      if (covered.has(`${rowIndex}:${colIndex}`)) continue
+      const originalCell = originalCells?.[colIndex]
+      const text = String(sheet.values[rowIndex]?.[colIndex] ?? '')
+      if (text === String(originalCell?.text ?? '')) continue
+      cells ||= { ...originalCells }
+      cells[colIndex] = { ...originalCell, text }
     }
-    if (Number(sheet.rowHeights?.[rowIndex]) > DEFAULT_ROW_HEIGHT) {
-      originalRow.height = Number(sheet.rowHeights[rowIndex])
-    }
-    if (Object.keys(cells).length > 0 || Object.keys(originalRow).some((key) => key !== 'cells')) {
-      rows[rowIndex] = { ...originalRow, cells }
+    if (cells || rowIndex >= initialRowCount) {
+      rows ||= { ...source.rows }
+      rows[rowIndex] = { ...originalRow, cells: cells || {} }
     }
   }
-
-  const cols = { ...(source.cols || {}), len: Math.max(26, sheet.columnCount) }
-  if (Array.isArray(sheet.colWidths)) {
-    sheet.colWidths.forEach((width, colIndex) => {
-      if (Number(width) > 0 && (cols[colIndex]?.width || Number(width) !== DEFAULT_COLUMN_WIDTH)) {
-        cols[colIndex] = { ...(cols[colIndex] || {}), width: Math.round(Number(width)) }
-      }
-    })
+  if (sheet.rowCount > initialRowCount) {
+    rows.len = Math.max(Number(source.rows?.len || 0), sheet.rowCount)
   }
 
+  sheet.colWidths.forEach((width, colIndex) => {
+    if (width === initialColWidths[colIndex]) return
+    cols ||= { ...source.cols }
+    cols[colIndex] = { ...source.cols?.[colIndex], width }
+  })
+  if (sheet.columnCount > initialColWidths.length) {
+    cols.len = Math.max(Number(source.cols?.len || 0), sheet.columnCount)
+  }
+
+  if (!rows && !cols) return source
   return {
     ...source,
-    name: sheet.name,
-    rows,
-    cols,
-    merges: mergeLayout.list.map((item) => item.raw),
-    styles: Array.isArray(source.styles) ? source.styles : [],
-    validations: Array.isArray(source.validations) ? source.validations : [],
-    freeze: source.freeze || 'A1'
+    ...(rows && { rows }),
+    ...(cols && { cols })
   }
 }

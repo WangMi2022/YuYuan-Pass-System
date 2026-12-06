@@ -11,6 +11,8 @@ STARTUP_MAX_ATTEMPTS="${STARTUP_MAX_ATTEMPTS:-45}"
 RETRY_INTERVAL_SECONDS="${RETRY_INTERVAL_SECONDS:-2}"
 CURL_MAX_TIME="${CURL_MAX_TIME:-5}"
 MAX_RESTART_COUNT="${MAX_RESTART_COUNT:-0}"
+RELEASE_COMMIT="${RELEASE_COMMIT:-}"
+RELEASE_SERVICES="${RELEASE_SERVICES:-$EXPECTED_SERVICES}"
 QUIET=0
 CLI_WEB_URL=""
 CLI_SERVER_URL=""
@@ -30,7 +32,7 @@ usage() {
 可配置环境变量：
   ENV_FILE COMPOSE_FILE EXPECTED_SERVICES MAX_ATTEMPTS
   STARTUP_MAX_ATTEMPTS RETRY_INTERVAL_SECONDS CURL_MAX_TIME
-  MAX_RESTART_COUNT
+  MAX_RESTART_COUNT RELEASE_COMMIT RELEASE_SERVICES
 EOF
 }
 
@@ -144,7 +146,18 @@ case "$CURL_MAX_TIME" in
 esac
 [ "$CURL_MAX_TIME" -gt 0 ] || configuration_error "CURL_MAX_TIME 必须大于 0"
 
-WORK_DIR=$(mktemp -d)
+if [ -n "$RELEASE_COMMIT" ]; then
+  [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || configuration_error "RELEASE_COMMIT 必须是 40 位 Git 提交哈希"
+  [ -n "$RELEASE_SERVICES" ] || configuration_error "RELEASE_SERVICES 不能为空"
+  for service in $RELEASE_SERVICES; do
+    case "$service" in
+      server|web) ;;
+      *) configuration_error "RELEASE_SERVICES 仅支持 server 和 web" ;;
+    esac
+  done
+fi
+
+WORK_DIR=$(mktemp -d) || configuration_error "无法创建验收临时目录"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 passed=0
@@ -263,6 +276,29 @@ else
   fail_check "containers.restarts" "异常重启或状态不可查：${restart_problems# }"
 fi
 
+if [ -n "$RELEASE_COMMIT" ]; then
+  revision_problems=""
+  for service in $RELEASE_SERVICES; do
+    container_id=$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null) || container_id=""
+    image_id=""
+    revision=""
+    if [ -n "$container_id" ]; then
+      image_id=$(docker inspect --format '{{.Image}}' "$container_id" 2>/dev/null) || image_id=""
+    fi
+    if [ -n "$image_id" ]; then
+      revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image_id" 2>/dev/null) || revision=""
+    fi
+    if [ "$revision" != "$RELEASE_COMMIT" ]; then
+      revision_problems="$revision_problems $service"
+    fi
+  done
+  if [ -n "$revision_problems" ]; then
+    fail_check "images.revision" "运行中的镜像不匹配期望修订：${revision_problems# }"
+  else
+    pass_check "images.revision" "运行中的镜像与发布修订一致：${RELEASE_COMMIT}"
+  fi
+fi
+
 api_body="${WORK_DIR}/api-health.body"
 api_headers="${WORK_DIR}/api-health.headers"
 api_error="${WORK_DIR}/api-health.error"
@@ -275,12 +311,10 @@ fi
 db_body="${WORK_DIR}/database.body"
 db_headers="${WORK_DIR}/database.headers"
 db_error="${WORK_DIR}/database.error"
-if fetch_url POST "${SERVER_URL}/init/checkdb" "$db_body" "$db_headers" "$db_error" \
-  && grep -Eq '"code"[[:space:]]*:[[:space:]]*0' "$db_body" \
-  && grep -Eq '"needInit"[[:space:]]*:[[:space:]]*false' "$db_body"; then
-  pass_check "api.database" "API 已完成数据库初始化"
+if fetch_url GET "${SERVER_URL}/ready" "$db_body" "$db_headers" "$db_error" && is_ok_response "$db_body"; then
+  pass_check "api.database" "Server /ready 已验证实际数据库连接"
 else
-  fail_check "api.database" "API 不可用或数据库尚未完成初始化"
+  fail_check "api.database" "Server /ready 未就绪，数据库未初始化或连接不通"
 fi
 
 web_body="${WORK_DIR}/web-home.body"

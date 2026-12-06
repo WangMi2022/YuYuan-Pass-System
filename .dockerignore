@@ -9,6 +9,10 @@ rebrand-snapshot.bundle
 .deploy/**
 .deploy-artifacts
 .deploy-artifacts/**
+workspace
+workspace/**
+**/config.init.yaml
+**/.config.yaml.*
 .codex
 .codex/**
 .tmp
@@ -24,6 +28,10 @@ rebrand-snapshot.bundle
 **/.vite/**
 **/coverage
 **/coverage/**
+**/test-results
+**/test-results/**
+**/playwright-report
+**/playwright-report/**
 **/.cache
 **/.cache/**
 

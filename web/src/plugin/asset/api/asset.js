@@ -16,6 +16,7 @@ export const uploadAssetPhoto = (file, assetId = 0) => {
     method: 'post',
     params: assetId ? { assetId } : undefined,
     data,
+    donNotShowLoading: true,
     headers: { 'Content-Type': 'multipart/form-data' }
   })
 }

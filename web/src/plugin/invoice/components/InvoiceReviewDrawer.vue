@@ -5,7 +5,7 @@
     destroy-on-close
     :close-on-click-modal="false"
     class="invoice-review-drawer"
-    @update:model-value="$emit('update:modelValue', $event)"
+    @update:model-value="setDrawerVisibility"
   >
     <template #header>
       <div class="review-heading">
@@ -164,6 +164,7 @@
                   v-model="verificationBypassReason"
                   type="textarea"
                   :rows="2"
+                  :disabled="saving || confirming"
                   maxlength="500"
                   show-word-limit
                   resize="none"
@@ -200,7 +201,7 @@
           :model="form"
           :rules="rules"
           label-position="top"
-          :disabled="readonly || rechecking"
+          :disabled="readonly || rechecking || saving || confirming"
           :aria-describedby="lowConfidenceText ? 'invoice-low-confidence' : undefined"
         >
           <div class="field-grid">
@@ -268,7 +269,7 @@
 
           <div class="items-heading">
             <div><h4>发票明细</h4><span>商品或服务将参与分类规则评分</span></div>
-            <el-button v-if="!readonly" :icon="Plus" text @click="addItem">添加明细</el-button>
+            <el-button v-if="!readonly" :icon="Plus" text :disabled="saving || confirming" @click="addItem">添加明细</el-button>
           </div>
           <div v-if="form.items.length" class="item-list">
             <div v-for="(item, index) in form.items" :key="item.key" class="item-row">
@@ -276,7 +277,7 @@
               <el-input v-model="item.specification" placeholder="规格" aria-label="规格" />
               <el-input v-model="item.quantityText" placeholder="数量" aria-label="数量" />
               <el-input-number v-model="item.amount" :min="0" :precision="2" :controls="false" placeholder="金额" aria-label="明细金额" />
-              <el-button v-if="!readonly" :icon="Delete" type="danger" text aria-label="删除明细" @click="removeItem(index)" />
+              <el-button v-if="!readonly" :icon="Delete" type="danger" text aria-label="删除明细" :disabled="saving || confirming" @click="removeItem(index)" />
             </div>
           </div>
           <el-empty v-else description="暂未识别到明细，可按需补充" :image-size="62" />
@@ -290,7 +291,7 @@
 
     <template #footer>
       <div class="drawer-actions">
-        <el-button @click="$emit('update:modelValue', false)">关闭</el-button>
+        <el-button @click="setDrawerVisibility(false)">关闭</el-button>
         <el-button
           v-if="readonly && canReopen"
           type="primary"
@@ -339,7 +340,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { CircleCheck, Delete, EditPen, Plus, RefreshRight, View, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { confirmInvoice, downloadInvoiceFile, getInvoiceCapabilities, getInvoiceCategoryOptions, getInvoiceDetail, getInvoiceVerificationHistory, recheckInvoice, reopenInvoice, updateInvoice, verifyInvoice } from '@/plugin/invoice/api/invoice'
@@ -362,8 +363,9 @@ const appStore = useAppStore()
 const userStore = useUserStore()
 const formRef = ref()
 const loading = ref(false)
-const saving = ref(false)
-const confirming = ref(false)
+const activeSave = shallowRef(null)
+const saving = computed(() => activeSave.value?.andConfirm === false)
+const confirming = computed(() => activeSave.value?.andConfirm === true)
 const rechecking = ref(false)
 const verifying = ref(false)
 const reopening = ref(false)
@@ -384,6 +386,18 @@ let itemKey = 0
 let loadRequestId = 0
 let recheckRequestId = 0
 let pdfRequestId = 0
+let reviewSession = 0
+
+const invalidateReviewSession = () => {
+  reviewSession++
+  loadRequestId++
+  activeSave.value = null
+}
+
+const setDrawerVisibility = (visible) => {
+  if (!visible) invalidateReviewSession()
+  emit('update:modelValue', visible)
+}
 
 const emptyForm = () => ({
   ID: 0, direction: 'expense', invoiceType: '', verificationType: '', verificationAmountMode: '', invoiceCode: '', invoiceNumber: '', checkCode: '', issueDate: null,
@@ -855,65 +869,85 @@ const buildPayload = () => ({
 })
 
 const save = async (andConfirm) => {
-  if (saving.value || confirming.value || reopening.value) return
-  if (loadError.value || Number(form.ID) !== Number(props.invoiceId)) {
+  if (!props.modelValue || activeSave.value || readonly.value || rechecking.value || verifying.value || reopening.value) return
+  const invoiceId = Number(form.ID)
+  if (loading.value || loadError.value || !invoiceId || invoiceId !== Number(props.invoiceId)) {
     ElMessage.error('当前发票尚未正确加载，请重新打开后再操作')
     return
   }
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) return
-  const usingVerificationBypass = Boolean(andConfirm && !verificationReady.value && verificationBypassReady.value)
-  if (andConfirm && !verificationReady.value && !usingVerificationBypass) {
-    ElMessage.warning(confirmationTooltip.value)
-    return
-  }
-  if (usingVerificationBypass) {
-    try {
-      await ElMessageBox.confirm(
-        '当前发票尚未通过权威查验。继续后仍会进入正式统计，系统将记录操作账号、时间、验真状态和例外原因。',
-        '确认例外入账',
-        { type: 'warning', confirmButtonText: '确认例外入账', cancelButtonText: '取消' }
-      )
-    } catch (action) {
-      if (action !== 'cancel' && action !== 'close') ElMessage.error(action?.message || '无法确认例外入账')
+  const verified = verificationReady.value
+  const usingVerificationBypass = andConfirm && !verified && verificationBypassReady.value
+  // Snapshot the submitted fields and confirmation decision before validation or a modal can yield.
+  const attempt = Object.freeze({
+    session: reviewSession,
+    andConfirm,
+    payload: buildPayload(),
+    verificationEnabled: verificationEnabled.value,
+    confirmationWarning: andConfirm && !verified && !usingVerificationBypass ? confirmationTooltip.value : '',
+    confirmation: Object.freeze({
+      id: invoiceId,
+      verificationBypass: usingVerificationBypass,
+      verificationBypassReason: usingVerificationBypass ? verificationBypassReason.value.trim() : ''
+    })
+  })
+  activeSave.value = attempt
+  const isCurrent = () => activeSave.value === attempt && attempt.session === reviewSession &&
+    props.modelValue && Number(props.invoiceId) === attempt.confirmation.id
+
+  try {
+    const valid = await formRef.value?.validate().catch(() => false)
+    if (!isCurrent() || !valid) return
+    if (attempt.confirmationWarning) {
+      ElMessage.warning(attempt.confirmationWarning)
       return
     }
-  }
-  saving.value = !andConfirm
-  confirming.value = andConfirm
-  try {
-    const res = await updateInvoice(buildPayload())
-    if (res.code !== 0) return
+    if (attempt.confirmation.verificationBypass) {
+      try {
+        await ElMessageBox.confirm(
+          '当前发票尚未通过权威查验。继续后仍会进入正式统计，系统将记录操作账号、时间、验真状态和例外原因。',
+          '确认例外入账',
+          { type: 'warning', confirmButtonText: '确认例外入账', cancelButtonText: '取消' }
+        )
+      } catch (action) {
+        if (isCurrent() && action !== 'cancel' && action !== 'close') ElMessage.error(action?.message || '无法确认例外入账')
+        return
+      }
+      if (!isCurrent()) return
+    }
+
+    const res = await updateInvoice(attempt.payload)
+    if (!isCurrent() || res.code !== 0) return
     invoice.value = res.data || invoice.value
     emit('saved', invoice.value)
-    if (!andConfirm) {
+    // A parent listener may change the selected invoice during the next Vue update.
+    await nextTick()
+    if (!isCurrent()) return
+    if (!attempt.andConfirm) {
       ElMessage.success('核对信息已保存')
       await loadInvoice()
       return
     }
-    if (verificationEnabled.value && !usingVerificationBypass && invoice.value.verificationStatus !== 'verified_valid') {
+    if (attempt.verificationEnabled && !attempt.confirmation.verificationBypass && invoice.value.verificationStatus !== 'verified_valid') {
       verifiedFormSignature.value = ''
       ElMessage.warning('当前字段尚未通过权威查验，请先执行保存并查验')
       return
     }
-    const confirmRes = await confirmInvoice({
-      id: form.ID,
-      verificationBypass: usingVerificationBypass,
-      verificationBypassReason: usingVerificationBypass ? verificationBypassReason.value.trim() : ''
-    })
-    if (confirmRes.code === 0) {
-      invoice.value = confirmRes.data || invoice.value
-      ElMessage.success(usingVerificationBypass ? '发票已例外确认并纳入统计' : '发票已确认并纳入统计')
-      emit('confirmed', invoice.value)
-      emit('update:modelValue', false)
-    }
+    const confirmRes = await confirmInvoice(attempt.confirmation)
+    if (!isCurrent() || confirmRes.code !== 0) return
+    invoice.value = confirmRes.data || invoice.value
+    ElMessage.success(attempt.confirmation.verificationBypass ? '发票已例外确认并纳入统计' : '发票已确认并纳入统计')
+    emit('confirmed', invoice.value)
+    await nextTick()
+    if (isCurrent()) setDrawerVisibility(false)
+  } catch (error) {
+    if (isCurrent()) throw error
   } finally {
-    saving.value = false
-    confirming.value = false
+    if (activeSave.value === attempt) activeSave.value = null
   }
 }
 
 watch(() => [props.modelValue, props.invoiceId], ([visible, id]) => {
+  invalidateReviewSession()
   if (visible && id) {
     recheckRequestId++
     rechecking.value = false
@@ -923,7 +957,6 @@ watch(() => [props.modelValue, props.invoiceId], ([visible, id]) => {
     resetVerificationBypass()
     loadInvoice()
   } else if (!visible) {
-    loadRequestId++
     recheckRequestId++
     loading.value = false
     rechecking.value = false
@@ -937,6 +970,8 @@ watch(() => [props.modelValue, props.invoiceId], ([visible, id]) => {
     resetPdfPreview()
   }
 }, { immediate: true })
+
+onBeforeUnmount(invalidateReviewSession)
 
 watch(() => form.verificationType, (type) => {
   if (type !== 'motor_vehicle_invoice') form.verificationAmountMode = ''

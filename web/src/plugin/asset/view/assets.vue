@@ -168,7 +168,7 @@
       </div>
     </section>
 
-    <el-drawer v-model="drawerVisible" :size="drawerSize" destroy-on-close :close-on-click-modal="false">
+    <el-drawer v-model="drawerVisible" :size="drawerSize" destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
       <template #header>
         <div class="drawer-title">
           <span>{{ editing ? '编辑资产' : '新增资产' }}</span>
@@ -260,11 +260,14 @@
         <h3>实物照片</h3>
         <el-form-item>
           <el-upload
+            :key="editorVersion"
+            v-model:file-list="photoFiles"
             class="photo-uploader"
             list-type="picture-card"
-            :file-list="formData.photos"
+            :disabled="saving"
             :http-request="uploadPhoto"
             :before-upload="beforePhotoUpload"
+            :on-success="photoUploaded"
             :on-preview="previewPhoto"
             :on-remove="removePhoto"
             :on-exceed="photoExceed"
@@ -275,6 +278,7 @@
             <el-icon><Plus /></el-icon>
             <template #tip><div class="el-upload__tip">最多 6 张，单张不超过 10MB，文件保存到 RustFS。</div></template>
           </el-upload>
+          <span v-if="hasPendingPhotos" role="status">照片上传中，请等上传完成后保存资产。</span>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="formData.remarks" type="textarea" :rows="3" maxlength="1000" show-word-limit placeholder="补充使用、盘点或维修说明" />
@@ -282,8 +286,8 @@
       </el-form>
       <template #footer>
         <div class="drawer-actions">
-          <el-button size="large" @click="drawerVisible = false">取消</el-button>
-          <el-button type="primary" size="large" :loading="saving" @click="saveAsset">保存资产</el-button>
+          <el-button size="large" :disabled="saving" @click="drawerVisible = false">取消</el-button>
+          <el-button type="primary" size="large" :loading="saving" :disabled="hasPendingPhotos" @click="saveAsset">保存资产</el-button>
         </div>
       </template>
     </el-drawer>
@@ -360,6 +364,12 @@ const saving = ref(false)
 const deletingId = ref(0)
 const formRef = ref()
 const formData = ref(emptyForm())
+const editorVersion = ref(0)
+const photoFiles = ref([])
+const pendingPhotos = ref(new Map())
+const hasPendingPhotos = computed(() => pendingPhotos.value.size > 0 || photoFiles.value.some(
+  (file) => file.status === 'ready' || file.status === 'uploading'
+))
 const previewVisible = ref(false)
 const previewUrl = ref('')
 
@@ -426,7 +436,18 @@ const selectStatus = (status) => {
 
 const resetSearch = () => resetAssetSearch()
 
+const resetEditor = (photos = []) => {
+  editorVersion.value += 1
+  saving.value = false
+  pendingPhotos.value.clear()
+  photoFiles.value = photos
+}
+watch(drawerVisible, (visible) => {
+  if (!visible) resetEditor()
+}, { flush: 'sync' })
+
 const openCreate = () => {
+  resetEditor()
   editing.value = false
   formData.value = emptyForm()
   drawerVisible.value = true
@@ -439,9 +460,9 @@ const openEdit = (row) => {
     ...JSON.parse(JSON.stringify(row)),
     purchaseDate: row.purchaseDate ? new Date(row.purchaseDate) : null,
     productionDate: row.productionDate ? new Date(row.productionDate) : null,
-    warrantyEndDate: row.warrantyEndDate ? new Date(row.warrantyEndDate) : null,
-    photos: (row.photos || []).map((item, index) => ({ ...item, assetId: row.ID, url: photoUrl(item, row.ID), uid: item.key || index, status: 'success' }))
+    warrantyEndDate: row.warrantyEndDate ? new Date(row.warrantyEndDate) : null
   }
+  resetEditor((row.photos || []).map((item) => ({ ...item, assetId: row.ID, url: photoUrl(item, row.ID), status: 'success' })))
   drawerVisible.value = true
 }
 
@@ -450,23 +471,28 @@ const syncCurrentValue = () => {
 }
 
 const saveAsset = async () => {
-  if (saving.value) return
+  if (!drawerVisible.value || saving.value || hasPendingPhotos.value) return
+  const version = editorVersion.value
+  const updating = editing.value
   saving.value = true
   try {
     const valid = await formRef.value?.validate().catch(() => false)
-    if (!valid) return
+    if (!valid || version !== editorVersion.value || hasPendingPhotos.value) return
+    const photos = photoFiles.value.filter((file) => file.status === 'success').map((file) => file.response || file)
     const payload = {
       ...formData.value,
-      photos: (formData.value.photos || []).map(({ name, key, url, assetId, accessToken }) => ({ name, key, url, assetId, accessToken }))
+      photos: photos.map(({ name, key, url, assetId, accessToken }) => ({ name, key, url, assetId, accessToken }))
     }
-    const res = editing.value ? await updateAsset(payload) : await createAsset(payload)
+    const res = updating ? await updateAsset(payload) : await createAsset(payload)
     if (res.code === 0) {
-      ElMessage.success(editing.value ? '资产已更新' : '资产已登记')
-      drawerVisible.value = false
+      if (version === editorVersion.value) {
+        ElMessage.success(updating ? '资产已更新' : '资产已登记')
+        drawerVisible.value = false
+      }
       await refreshAssets()
     }
   } finally {
-    saving.value = false
+    if (version === editorVersion.value) saving.value = false
   }
 }
 
@@ -489,6 +515,7 @@ const removeAsset = async (row) => {
 }
 
 const beforePhotoUpload = (file) => {
+  if (!drawerVisible.value || saving.value) return false
   if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
     ElMessage.error('仅支持 JPG、PNG、WebP、GIF 图片')
     return false
@@ -497,31 +524,31 @@ const beforePhotoUpload = (file) => {
     ElMessage.error('单张图片不能超过 10MB')
     return false
   }
+  pendingPhotos.value.set(file.uid, editorVersion.value)
   return true
 }
 
-const uploadPhoto = async (options) => {
+const uploadPhoto = async ({ file }) => {
+  const version = pendingPhotos.value.get(file.uid)
+  if (version !== editorVersion.value) return
+  const current = () => version === editorVersion.value && pendingPhotos.value.get(file.uid) === version
   try {
-    const res = await uploadAssetPhoto(options.file, formData.value.ID || 0)
-    if (res.code === 0) {
-      const photo = { ...res.data, url: res.data.url || URL.createObjectURL(options.file), uid: res.data.key, status: 'success' }
-      formData.value.photos.push(photo)
-      options.onSuccess(photo)
-      ElMessage.success('照片已保存到 RustFS')
-    } else {
-      options.onError(new Error(res.msg || '上传失败'))
-    }
-  } catch (error) {
-    options.onError(error)
+    const res = await uploadAssetPhoto(file, formData.value.ID || 0)
+    if (!current()) return
+    if (res.code !== 0 || !res.data?.key) throw new Error(res.msg || '照片上传失败')
+    // Element Plus resolves the upload Promise and sets file.response/status.
+    return res.data
+  } finally {
+    if (current()) pendingPhotos.value.delete(file.uid)
   }
 }
 
-const removePhoto = (file) => {
-  const key = file.key || file.response?.key
-  formData.value.photos = formData.value.photos.filter((item) => item.key !== key)
+const photoUploaded = (photo) => {
+  if (photo?.key) ElMessage.success('照片已保存到 RustFS')
 }
+const removePhoto = (file) => { pendingPhotos.value.delete(file.uid) }
 const photoUrl = (photo, assetId = 0) => assetPhotoUrl(photo, import.meta.env.VITE_BASE_API, assetId)
-const previewPhoto = (file) => { previewUrl.value = photoUrl(file); previewVisible.value = true }
+const previewPhoto = (file) => { previewUrl.value = photoUrl(file.response || file, formData.value.ID); previewVisible.value = true }
 const photoExceed = () => ElMessage.warning('每项资产最多上传 6 张照片')
 
 onMounted(async () => {

@@ -180,6 +180,61 @@ func TestConfirmPersistsUniqueDuplicateKeyAndFeedsDashboard(t *testing.T) {
 	}
 }
 
+func TestInvoiceDashboardReportsExactMonthlyTrendAndTotals(t *testing.T) {
+	setupInvoiceServiceTestDB(t)
+	now := time.Now()
+	firstMonth := time.Date(now.Year(), now.Month()-11, 1, 12, 0, 0, 0, now.Location())
+	fixtures := []struct {
+		monthOffset, dayOffset int
+		status                 string
+		amountCents, taxCents  int64
+	}{
+		{0, 1, model.InvoiceStatusConfirmed, 10000, 600},
+		{0, 14, model.InvoiceStatusConfirmed, 20000, 1200},
+		{5, 14, model.InvoiceStatusConfirmed, 5000, 300},
+		{11, 14, model.InvoiceStatusConfirmed, 311, 19},
+		{-1, 14, model.InvoiceStatusConfirmed, 1000, 60},
+		{12, 0, model.InvoiceStatusConfirmed, 250, 15},
+		{0, 14, model.InvoiceStatusPendingReview, 400, 24},
+		{5, 14, model.InvoiceStatusRecognitionFailed, 800, 48},
+	}
+	for _, fixture := range fixtures {
+		date := firstMonth.AddDate(0, fixture.monthOffset, fixture.dayOffset)
+		invoice := model.Invoice{
+			IssueDate: &date, Status: fixture.status, CreatedBy: 42, AuthorityID: 100,
+			AmountCents: fixture.amountCents, TaxCents: fixture.taxCents,
+			TotalCents: fixture.amountCents + fixture.taxCents,
+		}
+		if err := global.MAA_DB.Create(&invoice).Error; err != nil {
+			t.Fatalf("create monthly trend fixture: %v", err)
+		}
+	}
+
+	dashboard, err := (InvoiceService{}).Dashboard(AccessScope{UserID: 42, AuthorityID: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dashboard.ConfirmedCount != 6 || dashboard.PendingCount != 1 || dashboard.FailedCount != 1 ||
+		dashboard.TotalCents != 38755 || dashboard.AmountCents != 36561 || dashboard.TaxCents != 2194 {
+		t.Errorf("unexpected dashboard totals: confirmed=%d pending=%d failed=%d total=%d amount=%d tax=%d",
+			dashboard.ConfirmedCount, dashboard.PendingCount, dashboard.FailedCount, dashboard.TotalCents, dashboard.AmountCents, dashboard.TaxCents)
+	}
+
+	if len(dashboard.MonthlyTrend) != 12 {
+		t.Fatalf("expected 12 monthly buckets, got %d", len(dashboard.MonthlyTrend))
+	}
+	expected := map[int]struct{ count, totalCents int64 }{
+		0: {2, 31800}, 5: {1, 5300}, 11: {1, 330},
+	}
+	for index, bucket := range dashboard.MonthlyTrend {
+		wantMonth := firstMonth.AddDate(0, index, 0).Format("2006-01")
+		want := expected[index]
+		if bucket.Month != wantMonth || bucket.Count != want.count || bucket.TotalCents != want.totalCents {
+			t.Errorf("monthly bucket %d: got %+v, want month=%s count=%d total=%d", index, bucket, wantMonth, want.count, want.totalCents)
+		}
+	}
+}
+
 func TestConfirmRequiresVerificationForCurrentFields(t *testing.T) {
 	setupInvoiceServiceTestDB(t)
 	category := createInvoiceTestCategory(t)

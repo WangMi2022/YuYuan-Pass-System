@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set +x
 cd "$(dirname "$0")"
 
 [ -f .env ] && set -a && . ./.env && set +a
@@ -16,6 +17,7 @@ python3 - <<'PY'
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 
 endpoint = os.environ["MAA_RUSTFS_ENDPOINT"].strip()
@@ -66,28 +68,43 @@ redis_list_block = f'''redis-list:
           - {q(redis_addr)}
 '''
 
-for filename in ("config.init.yaml", "config.yaml"):
-    path = Path(filename)
-    if not path.exists():
-        continue
-    text = path.read_text(encoding="utf-8")
-    text, count = re.subn(r"(?m)^minio:\n(?:^[ \t][^\n]*\n?)*", block, text, count=1)
+def block_span(text, name):
+    # Viper may reorder top-level keys and emit an unindented YAML list.
+    keys = list(re.finditer(r"(?m)^([\w-]+):[^\n]*$", text))
+    for index, key in enumerate(keys):
+        if key.group(1) == name:
+            end = keys[index + 1].start() if index + 1 < len(keys) else len(text)
+            return key.start(), end
+    raise SystemExit(f"配置中缺少 {name} 节")
+
+def replace_block(text, name, block):
+    start, end = block_span(text, name)
+    return text[:start] + block + text[end:]
+
+runtime = Path("config.yaml")
+if runtime.is_symlink():
+    raise SystemExit("config.yaml 必须是普通文件，不覆盖链接")
+source = runtime if runtime.exists() else Path("config.init.yaml")
+text = source.read_text(encoding="utf-8")
+text = replace_block(text, "minio", block)
+text = replace_block(text, "redis", redis_block)
+text = replace_block(text, "redis-list", redis_list_block)
+start, end = block_span(text, "system")
+system = text[start:end]
+for name, value in (("use-redis", str(use_redis).lower()), ("oss-type", "minio")):
+    system, count = re.subn(rf"(?m)^([ \t]+{name}:[ \t]*).*$", lambda m: m[1] + value, system, count=1)
     if count != 1:
-        raise SystemExit(f"{filename}: 未找到 minio 配置块")
-    text, count = re.subn(r"(?ms)^redis:\n.*?(?=^redis-list:)", redis_block, text, count=1)
-    if count != 1:
-        raise SystemExit(f"{filename}: 未找到 redis 配置块")
-    text, count = re.subn(r"(?ms)^redis-list:\n.*?(?=^mongo:)", redis_list_block, text, count=1)
-    if count != 1:
-        raise SystemExit(f"{filename}: 未找到 redis-list 配置块")
-    text, count = re.subn(r"(?m)^(\s*use-redis:\s*).*$", rf"\g<1>{str(use_redis).lower()}", text, count=1)
-    if count != 1:
-        raise SystemExit(f"{filename}: 未找到 system.use-redis 配置")
-    text, count = re.subn(r"(?m)^(\s*oss-type:\s*).*$", r"\g<1>minio", text, count=1)
-    if count != 1:
-        raise SystemExit(f"{filename}: 未找到 system.oss-type 配置")
-    path.write_text(text, encoding="utf-8")
-    path.chmod(0o600)
+        raise SystemExit(f"配置中缺少 system.{name}")
+text = text[:start] + system + text[end:]
+
+fd, temp_name = tempfile.mkstemp(prefix=".config.yaml.", dir=runtime.parent)
+temp = Path(temp_name)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as file:
+        file.write(text)
+    temp.replace(runtime)
+finally:
+    temp.unlink(missing_ok=True)
 PY
 
-echo "Redis 与 RustFS/MinIO 配置已写入 config.init.yaml 和 config.yaml"
+echo "Redis 与 RustFS/MinIO 配置已写入运行文件 config.yaml；初始化模板未改动"

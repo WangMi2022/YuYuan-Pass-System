@@ -42,11 +42,24 @@ if [ "${1:-}" = "compose" ]; then
 fi
 
 if [ "${1:-}" = "inspect" ]; then
+  if [ "${3:-}" = '{{.Image}}' ]; then
+    printf 'image-%s\n' "${4:-unknown}"
+    exit 0
+  fi
   container_id="${4:-}"
   if [ "$scenario" = "restart-loop" ] && [ "$container_id" = "container-server" ]; then
     printf '2\n'
   else
     printf '0\n'
+  fi
+  exit 0
+fi
+
+if [ "${1:-}" = "image" ] && [ "${2:-}" = "inspect" ]; then
+  if [ "$scenario" = "stale-image" ] && [ "${5:-}" = "image-container-server" ]; then
+    printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'
+  else
+    printf '1234567890123456789012345678901234567890\n'
   fi
   exit 0
 fi

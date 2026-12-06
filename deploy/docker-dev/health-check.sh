@@ -48,11 +48,11 @@ check_url "Web" GET "${WEB_URL}/" >/dev/null
 echo "[OK] Web: ${WEB_URL}/"
 
 echo "检查 API 与数据库状态"
-DB_RESPONSE=$(check_url "API" POST "${SERVER_URL}/init/checkdb")
-if ! printf '%s' "$DB_RESPONSE" | grep -q '"needInit":false'; then
-  echo "[FAIL] API 可访问，但数据库尚未完成初始化" >&2
+DB_RESPONSE=$(check_url "API" GET "${SERVER_URL}/ready")
+if [[ "${DB_RESPONSE##*$'\n'}" != '"ok"' ]]; then
+  echo "[FAIL] 数据库连接未就绪" >&2
   exit 1
 fi
-echo "[OK] API 数据库已初始化"
+echo "[OK] API 数据库可连接"
 
 echo "健康检查通过"

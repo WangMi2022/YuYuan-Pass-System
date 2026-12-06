@@ -16,6 +16,17 @@ type Document struct {
 	Content      string `json:"content" form:"content" gorm:"type:text;comment:在线编辑内容"`
 	Editable     bool   `json:"editable" form:"editable" gorm:"default:true;comment:是否支持在线编辑"`
 	Remarks      string `json:"remarks" form:"remarks" gorm:"type:text;comment:备注"`
+
+	StorageLocation DocumentStorageLocation `json:"-" gorm:"embedded"`
 }
 
 func (Document) TableName() string { return "document_files" }
+
+// DocumentStorageLocation contains only routing data, never credentials.
+// Its zero value identifies documents uploaded before storage was pinned.
+type DocumentStorageLocation struct {
+	StorageRoot     string `gorm:"size:800" json:"-"`
+	StorageEndpoint string `gorm:"size:255" json:"-"`
+	StorageBucket   string `gorm:"size:128" json:"-"`
+	StorageUseSSL   bool   `json:"-"`
+}

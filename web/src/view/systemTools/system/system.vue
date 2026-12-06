@@ -6,8 +6,8 @@
       description="集中维护服务端口、安全签名、验证渠道与数据连接；保存后写入服务端配置，重载服务方可全部生效。"
     >
       <template #actions>
-        <span class="config-state-pill" :class="isDirty ? 'is-dirty' : 'is-clean'" role="status">
-          <i aria-hidden="true" />{{ isDirty ? '有未保存更改' : '配置已同步' }}
+        <span class="config-state-pill" :class="`is-${configStatus.tone}`" role="status">
+          <i aria-hidden="true" />{{ configStatus.text }}
         </span>
         <el-tooltip :disabled="!isDirty" content="当前配置尚未保存" placement="bottom">
           <span class="header-action-wrap">
@@ -54,7 +54,7 @@
         <p class="config-side-note">保存写入服务端配置文件；涉及连接与端口的变更需重载服务后生效。</p>
       </aside>
 
-      <section class="config-editor" :aria-labelledby="`config-section-${activeNames}`">
+      <section class="config-editor" :aria-busy="configLoading" :aria-labelledby="`config-section-${activeNames}`">
         <header class="config-editor-header">
           <span class="config-editor-icon" aria-hidden="true">
             <el-icon><component :is="activeSection.icon" /></el-icon>
@@ -73,8 +73,7 @@
         label-position="top"
         class="config-form"
       >
-      <el-tabs v-show="false" v-model="activeNames" class="config-tabs">
-        <el-tab-pane label="基础设置" name="1" lazy>
+        <div v-if="activeNames === '1'" class="config-section-stack">
           <ConfigSection
             title="服务与存储"
             description="服务监听端口、数据库类型与文件存储方案"
@@ -141,8 +140,8 @@
               <el-switch v-model="config.system['disable-auto-migrate']" />
             </el-form-item>
           </ConfigSection>
-        </el-tab-pane>
-        <el-tab-pane label="JWT 签名" name="2" lazy>
+        </div>
+        <div v-else-if="activeNames === '2'" class="config-section-stack">
           <ConfigSection
             title="JWT 签名与令牌周期"
             description="签名密钥、有效期与签发身份；轮换密钥后旧令牌将失效"
@@ -180,8 +179,8 @@
               />
             </el-form-item>
           </ConfigSection>
-        </el-tab-pane>
-        <el-tab-pane label="运行日志" name="3" lazy>
+        </div>
+        <div v-else-if="activeNames === '3'" class="config-section-stack">
           <ConfigSection
             title="日志输出策略"
             description="日志级别、输出方式与保留策略"
@@ -252,13 +251,8 @@
               <el-switch v-model="config.zap['log-in-console']" />
             </el-form-item>
           </ConfigSection>
-        </el-tab-pane>
-        <el-tab-pane
-          label="Redis"
-          name="4"
-          lazy
-          v-if="config.system['use-redis']"
-        >
+        </div>
+        <div v-else-if="activeNames === '4'" class="config-section-stack">
           <ConfigSection
             title="Redis 缓存连接"
             description="缓存服务地址、认证与数据库选择"
@@ -280,8 +274,8 @@
               <el-input-number v-model="config.redis.db" min="0" max="16" />
             </el-form-item>
           </ConfigSection>
-        </el-tab-pane>
-        <el-tab-pane label="邮件服务" name="5" lazy>
+        </div>
+        <div v-else-if="activeNames === '5'" class="config-section-stack">
           <ConfigSection
             title="SMTP 发信账户"
             description="通知邮件与邮件验证码共用的 SMTP 连接"
@@ -343,13 +337,8 @@
               </el-tooltip>
             </template>
           </ConfigSection>
-        </el-tab-pane>
-        <el-tab-pane
-          label="Mongo 数据库配置"
-          name="14"
-          lazy
-          v-if="config.system['use-mongo']"
-        >
+        </div>
+        <div v-else-if="activeNames === '14'" class="config-section-stack">
           <ConfigSection
             title="MongoDB 连接参数"
             description="文档数据库、认证与连接池配置"
@@ -442,8 +431,8 @@
               />
             </div>
           </ConfigSection>
-        </el-tab-pane>
-        <el-tab-pane label="验证服务" name="7" lazy>
+        </div>
+        <div v-else-if="activeNames === '7'" class="config-section-stack">
           <ConfigSection
             title="登录图形验证码"
             description="配置登录挑战策略、图片尺寸和失败计数窗口"
@@ -586,8 +575,8 @@
               </div>
             </el-form-item>
           </ConfigSection>
-        </el-tab-pane>
-        <el-tab-pane label="数据库" name="9" lazy>
+        </div>
+        <div v-else-if="activeNames === '9'" class="config-section-stack">
           <template v-if="config.system['db-type'] === 'mysql'">
             <el-form-item label="">
               <h3>MySQL</h3>
@@ -917,8 +906,8 @@
               </el-select>
             </el-form-item>
           </template>
-        </el-tab-pane>
-        <el-tab-pane label="文件存储" name="10" lazy>
+        </div>
+        <div v-else-if="activeNames === '10'" class="config-section-stack">
           <template v-if="config.system['oss-type'] === 'local'">
             <h2>本地配置</h2>
             <el-form-item label="本地文件访问路径">
@@ -1195,13 +1184,12 @@
               <el-switch v-model="config.minio['use-ssl']" />
             </el-form-item>
           </template>
-        </el-tab-pane>
-      </el-tabs>
+        </div>
       </el-form>
       <div v-else-if="configLoadError" class="config-error-state" role="alert">
         <el-icon><WarningFilled /></el-icon>
-        <strong>基础设置读取失败</strong>
-        <el-button :icon="Refresh" @click="initForm">重新加载</el-button>
+        <strong>运行配置读取失败</strong>
+        <el-button :icon="Refresh" :loading="configLoading" @click="initForm">重新加载</el-button>
       </div>
       <el-skeleton v-else class="config-loading-state" :rows="8" animated />
       </section>
@@ -1394,6 +1382,13 @@
   })
   const isDirty = computed(() => Boolean(savedSnapshot.value) &&
     serializeConfig(config.value) !== savedSnapshot.value)
+  const configStatus = computed(() => {
+    if (saving.value) return { tone: 'pending', text: '正在保存配置…' }
+    if (configLoading.value) return { tone: 'pending', text: '正在读取配置…' }
+    if (configLoadError.value) return { tone: 'error', text: '配置读取失败' }
+    if (!configReady.value) return { tone: 'pending', text: '等待配置' }
+    return isDirty.value ? { tone: 'dirty', text: '有未保存更改' } : { tone: 'clean', text: '配置已同步' }
+  })
   watch(visibleSections, (sections) => {
     if (!sections.some((section) => section.name === activeNames.value)) {
       activeNames.value = '1'
@@ -1555,6 +1550,16 @@
     height: 6px;
     border-radius: 50%;
     background: currentcolor;
+  }
+
+  .config-state-pill.is-pending {
+    background: var(--na-muted);
+    color: var(--na-muted-foreground);
+  }
+
+  .config-state-pill.is-error {
+    background: var(--na-danger-soft);
+    color: var(--na-action-danger);
   }
 
   .config-state-pill.is-clean {
@@ -1722,16 +1727,8 @@
     background: color-mix(in srgb, var(--na-muted) 26%, var(--na-card));
   }
 
-  .config-tabs {
+  .config-section-stack {
     min-width: 0;
-  }
-
-  .config-tabs :deep(.el-tabs__content) {
-    min-width: 0;
-    overflow: visible;
-  }
-
-  .config-tabs :deep(.el-tab-pane) {
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -1764,7 +1761,7 @@
   }
 
   .config-form :deep(h3),
-  .config-form :deep(.el-tab-pane > h2) {
+  .config-form .config-section-stack > h2 {
     margin: 2px 0 0;
     padding: 10px 14px;
     border: 1px solid var(--na-border);

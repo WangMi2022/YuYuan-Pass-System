@@ -38,7 +38,7 @@ func setupSmartTestDB(t *testing.T) *gorm.DB {
 	); err != nil {
 		t.Fatalf("migrate smart test tables: %v", err)
 	}
-	if err := database.Exec("CREATE TABLE IF NOT EXISTS sys_users (id integer primary key, nick_name text, username text, email text, authority_id integer)").Error; err != nil {
+	if err := database.Exec("CREATE TABLE IF NOT EXISTS sys_users (id integer primary key, nick_name text, username text, email text, authority_id integer, deleted_at datetime, enable integer NOT NULL DEFAULT 1)").Error; err != nil {
 		t.Fatalf("create smart test users table: %v", err)
 	}
 	global.MAA_DB = database

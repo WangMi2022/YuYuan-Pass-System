@@ -215,7 +215,7 @@ func (a *smartAPI) Subscription(c *gin.Context) {
 }
 
 func (a *smartAPI) SaveSubscription(c *gin.Context) {
-	var input model.SmartReportSubscription
+	input := model.SmartReportSubscription{Enabled: true}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		commonResponse.FailWithMessage("订阅参数不正确", c)
 		return

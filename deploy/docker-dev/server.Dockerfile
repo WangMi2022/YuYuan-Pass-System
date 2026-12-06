@@ -22,6 +22,8 @@ COPY server/ ./
 RUN go build -tags timetzdata -trimpath -ldflags="-s -w" -o /out/maa-server .
 
 FROM ${RUNTIME_IMAGE} AS runtime
+ARG MAA_IMAGE_REVISION=unknown
+LABEL org.opencontainers.image.revision=${MAA_IMAGE_REVISION}
 WORKDIR /app
 ENV TZ=Asia/Shanghai \
     GIN_MODE=release
@@ -31,7 +33,7 @@ RUN apk add --no-cache poppler-utils
 COPY --from=builder /out/maa-server /app/server
 COPY server/go.mod /app/go.mod
 COPY server/resource /app/resource
-COPY deploy/docker-dev/config.init.yaml /app/config.yaml
+# The runtime config is provided by the Compose bind mount, not the image.
 
 EXPOSE 8888
 ENTRYPOINT ["/app/server"]

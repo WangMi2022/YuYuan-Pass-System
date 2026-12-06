@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-docker compose --env-file .env -f docker-compose.yml ps
+project_dir="${MAA_RUNTIME_PROJECT_DIR:-$PWD}"
+docker compose --project-directory "$project_dir" --env-file "$project_dir/.env" -f "$PWD/docker-compose.yml" ps

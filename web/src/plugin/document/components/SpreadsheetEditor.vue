@@ -30,7 +30,7 @@
     <div
       ref="viewportRef"
       class="excel-viewport"
-      tabindex="0"
+      :tabindex="editingCell.active ? -1 : 0"
       role="grid"
       :aria-readonly="readonly ? 'true' : 'false'"
       @keydown="onGridKeydown"
@@ -97,6 +97,7 @@
                   ref="inlineEditorRef"
                   v-model="editingDraft"
                   class="excel-inline-editor"
+                  tabindex="-1"
                   :style="editorAlignStyle(rowIndex - 1, columnIndex - 1)"
                   @blur="commitInlineEdit"
                   @keydown="onInlineEditorKeydown"
@@ -157,7 +158,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue'
 import { Bottom as Rows3, Delete as Trash2, Plus, Right as Columns3 } from '@element-plus/icons-vue'
 import {
   buildMergeLayout,
@@ -195,7 +196,7 @@ const selectedCell = reactive({ row: 0, col: 0 })
 const editingCell = reactive({ active: false, row: -1, col: -1, original: '' })
 const editingDraft = ref('')
 const formulaText = ref('')
-let lastEmittedPayload = ''
+let lastEmittedPayload = null
 let activeResizeCleanup = null
 
 const activeSheet = computed(() => sheets.value[Number(activeSheetIndex.value)] || sheets.value[0])
@@ -278,7 +279,7 @@ const syncFormulaText = () => {
 
 const emitChange = () => {
   const payload = sheets.value.map(sheetPayload)
-  lastEmittedPayload = JSON.stringify(payload)
+  lastEmittedPayload = payload
   emits('update:modelValue', payload)
 }
 
@@ -406,10 +407,6 @@ const onInlineEditorKeydown = (event) => {
     commitAndStep(event.shiftKey ? -1 : 1, 0)
     return
   }
-  if (event.key === 'Tab') {
-    event.preventDefault()
-    commitAndStep(0, event.shiftKey ? -1 : 1)
-  }
 }
 
 const onGridKeydown = (event) => {
@@ -426,9 +423,6 @@ const onGridKeydown = (event) => {
   } else if (event.key === 'ArrowLeft') {
     event.preventDefault()
     stepSelection(0, -1)
-  } else if (event.key === 'Tab') {
-    event.preventDefault()
-    stepSelection(0, event.shiftKey ? -1 : 1)
   } else if (event.key === 'Enter' || event.key === 'F2') {
     if (!props.readonly) {
       event.preventDefault()
@@ -502,8 +496,8 @@ const startColumnResize = (event, colIndex) => {
 
 const syncFromProps = (value) => {
   const normalized = Array.isArray(value) && value.length ? value : [createBlankSheet().source]
-  const payload = JSON.stringify(normalized)
-  if (payload === lastEmittedPayload) return
+  if (toRaw(value) === lastEmittedPayload) return
+  lastEmittedPayload = null
   sheets.value = normalized.map((item, idx) => toEditableSheet(item, idx))
   activeSheetIndex.value = Math.min(Number(activeSheetIndex.value) || 0, Math.max(0, sheets.value.length - 1))
   const master = resolveMasterCoords(selectedCell.row, selectedCell.col)
@@ -711,6 +705,11 @@ onBeforeUnmount(() => {
   overflow: auto;
   background: var(--excel-sheet-bg);
   outline: none;
+}
+
+.excel-viewport:focus-visible {
+  outline: 2px solid var(--excel-accent);
+  outline-offset: -2px;
 }
 
 .excel-sheet-table {

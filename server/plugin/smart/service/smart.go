@@ -523,13 +523,15 @@ func (s *smartService) DeleteSession(userID, authorityID, id uint) error {
 }
 
 func todayRange() (time.Time, time.Time) {
-	now := time.Now()
+	return reportDayRange(time.Now())
+}
+
+func reportDayRange(now time.Time) (time.Time, time.Time) {
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	return start, start.AddDate(0, 0, 1)
 }
 
-func (s *smartService) buildReport(ctx context.Context, userID, authorityID uint) (common.JSONMap, string, error) {
-	start, end := todayRange()
+func (s *smartService) buildReport(ctx context.Context, userID, authorityID uint, start, end time.Time) (common.JSONMap, string, error) {
 	metrics := common.JSONMap{}
 	var count int64
 	if err := global.MAA_DB.Model(&assetModel.Asset{}).Where("created_at >= ? AND created_at < ?", start, end).Count(&count).Error; err != nil {
@@ -670,7 +672,7 @@ func (s *smartService) buildReport(ctx context.Context, userID, authorityID uint
 	if err != nil {
 		return nil, "", err
 	}
-	today := time.Now().Format("2006-01-02")
+	today := start.Format("2006-01-02")
 	scheduleCount := 0
 	for _, item := range schedules {
 		if item.Date == today {
@@ -747,10 +749,16 @@ func (s *smartService) buildReport(ctx context.Context, userID, authorityID uint
 }
 
 func (s *smartService) GenerateReport(ctx context.Context, userID, authorityID uint) (model.SmartDailyReport, error) {
+	return s.generateReportAt(ctx, userID, authorityID, time.Now())
+}
+
+func (s *smartService) generateReportAt(ctx context.Context, userID, authorityID uint, now time.Time) (model.SmartDailyReport, error) {
 	if userID == 0 {
 		return model.SmartDailyReport{}, errors.New("用户未登录")
 	}
-	metrics, summary, err := s.buildReport(ctx, userID, authorityID)
+	// Keep the metrics and upsert on the same local day, even at midnight.
+	start, end := reportDayRange(now)
+	metrics, summary, err := s.buildReport(ctx, userID, authorityID, start, end)
 	if err != nil {
 		return model.SmartDailyReport{}, err
 	}
@@ -761,17 +769,16 @@ func (s *smartService) GenerateReport(ctx context.Context, userID, authorityID u
 			generatedBy = "deterministic+model"
 		}
 	}
-	start, _ := todayRange()
-	now := time.Now()
 	report := model.SmartDailyReport{UserID: userID, AuthorityID: authorityID, ReportDate: start, Metrics: metrics, Summary: summary, GeneratedBy: generatedBy, GeneratedAt: now}
-	err = global.MAA_DB.Clauses(clause.OnConflict{
+	db := global.MAA_DB.WithContext(ctx)
+	err = db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}, {Name: "authority_id"}, {Name: "report_date"}},
 		DoUpdates: clause.AssignmentColumns([]string{"metrics", "summary", "generated_by", "generated_at", "updated_at"}),
 	}).Create(&report).Error
 	if err != nil {
 		return model.SmartDailyReport{}, err
 	}
-	if err = global.MAA_DB.Where("user_id = ? AND authority_id = ? AND report_date = ?", userID, authorityID, start).First(&report).Error; err != nil {
+	if err = db.Where("user_id = ? AND authority_id = ? AND report_date = ?", userID, authorityID, start).First(&report).Error; err != nil {
 		return model.SmartDailyReport{}, err
 	}
 	return report, nil
@@ -831,10 +838,15 @@ func (s *smartService) SaveSubscription(userID uint, input model.SmartReportSubs
 	input.Channels = channels
 	input.ID = 0
 	input.UserID = userID
-	err = global.MAA_DB.Clauses(clause.OnConflict{
+	// Map inserts preserve explicit false instead of applying the model's true default.
+	now := global.MAA_DB.NowFunc()
+	err = global.MAA_DB.Model(&model.SmartReportSubscription{}).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"enabled", "delivery_time", "channels", "updated_at"}),
-	}).Create(&input).Error
+	}).Create(map[string]any{
+		"user_id": userID, "enabled": input.Enabled, "delivery_time": input.DeliveryTime, "channels": input.Channels,
+		"created_at": now, "updated_at": now,
+	}).Error
 	if err != nil {
 		return input, err
 	}

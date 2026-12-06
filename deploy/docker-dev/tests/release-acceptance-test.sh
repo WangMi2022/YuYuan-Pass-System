@@ -52,6 +52,7 @@ run_case() {
       MAX_ATTEMPTS=1 \
       STARTUP_MAX_ATTEMPTS="${CASE_STARTUP_MAX_ATTEMPTS:-1}" \
       RETRY_INTERVAL_SECONDS=0 \
+      RELEASE_COMMIT="${CASE_RELEASE_COMMIT:-}" \
       MOCK_STATE_DIR="$TEMP_DIR" \
       bash "$SCRIPT_UNDER_TEST" 2>&1
   )
@@ -110,6 +111,8 @@ run_config_case() {
 }
 
 run_case "全部检查通过" "success" 0 "上线验收通过"
+CASE_RELEASE_COMMIT=1234567890123456789012345678901234567890 run_case "运行镜像提交与发布提交一致" "success" 0 "[PASS] images.revision"
+CASE_RELEASE_COMMIT=1234567890123456789012345678901234567890 run_case "旧镜像即使健康也拒绝发布" "stale-image" 1 "[FAIL] images.revision"
 CASE_STARTUP_MAX_ATTEMPTS=2 run_case "后端慢启动时在独立窗口内重试成功" "server-health-delayed" 0 "上线验收通过"
 run_case "缺少运行中的服务时失败" "missing-service" 1 "[FAIL] containers.running"
 run_case "容器出现异常重启时失败" "restart-loop" 1 "[FAIL] containers.restarts"

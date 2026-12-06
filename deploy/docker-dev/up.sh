@@ -23,11 +23,9 @@ for name in "${required_vars[@]}"; do
   fi
 done
 
+# Only bootstrap a new runtime file. Existing runtime config is managed by the
+# operator/UI; ordinary restarts must not overwrite it from a template or .env.
 if [ ! -f config.yaml ]; then
-  cp config.init.yaml config.yaml
-  chmod 600 config.yaml
-fi
-if [ -n "${MAA_RUSTFS_ENDPOINT:-}" ]; then
   ./configure-rustfs.sh
 fi
 if docker image inspect registry.cn-zhangjiakou.aliyuncs.com/yunli_mid_platform/nginx:alpine >/dev/null 2>&1; then

@@ -30,6 +30,9 @@ node_modules/
 dist/
 **/dist/
 /web/dist.tar.gz
+/web/test-results/
+/web/playwright-report/
+**/.config.yaml.*
 .vite/
 coverage/
 .deploy-artifacts/
