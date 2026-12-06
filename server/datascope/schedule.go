@@ -33,6 +33,7 @@ WHERE u.deleted_at IS NULL AND u.enable = 1`
 
 type ScheduleReport struct {
 	Schema        string                      `json:"schema"`
+	TenantSchema  string                      `json:"tenantSchema,omitempty"`
 	Schedules     *ScheduleCounts             `json:"schedules,omitempty"`
 	Notifications *ScheduleNotificationCounts `json:"notifications,omitempty"`
 }
@@ -57,7 +58,8 @@ type schedulePlanShape struct {
 func inspectScheduleShape(ctx context.Context, tx *sql.Tx, schema string) (schedulePlanShape, error) {
 	// A present table with only the expected columns is not necessarily safe to
 	// count. Every lookup key also needs an enforced single-column primary key.
-	// Inheritance tables can duplicate a parent's key outside its index.
+	// Ordinary inheritance can bypass parent uniqueness and foreign keys;
+	// declarative partitions preserve those constraints.
 	var shape schedulePlanShape
 	var tables int
 	var complete bool
@@ -71,16 +73,15 @@ func inspectScheduleShape(ctx context.Context, tx *sql.Tx, schema string) (sched
 		('organization', 'sys_user_departments', ARRAY['tenant_id', 'user_id', 'department_id', 'is_primary'], false)
 	), relations AS (
 		SELECT r.section, c.oid IS NOT NULL AS present,
-			COALESCE(c.relkind IN ('r', 'p') AND cardinality(r.columns) = (
+			COALESCE(c.relkind IN ('r', 'p') AND (c.relkind = 'p' OR NOT EXISTS (
+				SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid
+			)) AND cardinality(r.columns) = (
 				SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid
 				AND a.attnum > 0 AND NOT a.attisdropped AND a.attname = ANY(r.columns)
 			) AND (NOT r.id_key OR EXISTS (
 				SELECT 1 FROM pg_catalog.pg_constraint p
 				JOIN pg_catalog.pg_attribute a ON a.attrelid = p.conrelid AND a.attnum = p.conkey[1]
 				WHERE p.conrelid = c.oid AND p.contype = 'p' AND cardinality(p.conkey) = 1 AND a.attname = 'id'
-				AND (c.relkind = 'p' OR NOT EXISTS (
-					SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid
-				))
 			)), false) AS complete
 		FROM required r LEFT JOIN pg_catalog.pg_class c ON c.relname = r.table_name
 		AND c.relnamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = $1)
@@ -108,9 +109,14 @@ func inspectSchedule(ctx context.Context, tx *sql.Tx, state string, organization
 		return &ScheduleReport{Schema: state}, nil
 	}
 
+	tenantSchema, _, err := inspectScheduleTenantStructure(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	report := &ScheduleReport{
-		Schema:    "available",
-		Schedules: &ScheduleCounts{OwnerIssues: make(map[string]int64)},
+		Schema:       "available",
+		TenantSchema: tenantSchema,
+		Schedules:    &ScheduleCounts{OwnerIssues: make(map[string]int64)},
 		Notifications: &ScheduleNotificationCounts{
 			ScheduleCounts: ScheduleCounts{OwnerIssues: make(map[string]int64)},
 			ParentIssues:   make(map[string]int64),

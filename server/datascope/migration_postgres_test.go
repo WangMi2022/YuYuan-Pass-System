@@ -7,6 +7,12 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	schedulemodel "github.com/WangMi2022/mit-assets-admin/server/plugin/schedule/model"
+	"github.com/jackc/pgx/v5/pgconn"
+	gormpostgres "gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Requires an explicitly isolated, disposable PostgreSQL database. Never points
@@ -155,6 +161,103 @@ func TestOrganizationMigrationPostgres(t *testing.T) {
 		}
 		if state := plan(t); state.Schema != "unprepared" || state.Users.Unassigned != 2 {
 			t.Fatalf("failed bootstrap left a partial migration: %+v", state)
+		}
+	})
+
+	t.Run("legacy schedule ORM and retry keys survive expansion", func(t *testing.T) {
+		fixture(t, "scope_schedule_expand", "")
+		apply(t)
+		orm, err := gorm.Open(gormpostgres.New(gormpostgres.Config{Conn: db}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		orm = orm.WithContext(ctx)
+		migrate := func() {
+			t.Helper()
+			if err := orm.AutoMigrate(&schedulemodel.WorkSchedule{}, &schedulemodel.WorkScheduleNotification{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		insertLegacy := func(key string) (schedulemodel.WorkSchedule, schedulemodel.WorkScheduleNotification) {
+			t.Helper()
+			schedule := schedulemodel.WorkSchedule{UserID: 1, ClientKey: key, Title: "fixture", ScheduleDate: "2026-01-01", ScheduleTime: "08:00", Type: "fixture"}
+			if err := orm.Create(&schedule).Error; err != nil {
+				t.Fatal(err)
+			}
+			reminder := schedulemodel.WorkScheduleNotification{UserID: 1, ScheduleID: schedule.ID, OccurrenceAt: time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC), Title: "fixture", Content: "fixture"}
+			if err := orm.Create(&reminder).Error; err != nil {
+				t.Fatal(err)
+			}
+			return schedule, reminder
+		}
+		migrate()
+		schedule, reminder := insertLegacy("before-expand")
+		first, err := ExpandSchedule(ctx, db, "maa_datascope_test")
+		if err != nil || !first.Applied || first.TenantSchema != "expanded" {
+			t.Fatalf("expansion failed: %+v, %v", first, err)
+		}
+		migrate() // same AutoMigrate run by the old application on startup
+		legacySchedule, legacyReminder := insertLegacy("after-expand")
+		var schedules, reminders, assigned int
+		err = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM work_schedules), (SELECT count(*) FROM work_schedule_notifications),
+			(SELECT count(tenant_id) FROM work_schedules) + (SELECT count(tenant_id) FROM work_schedule_notifications)`).Scan(&schedules, &reminders, &assigned)
+		if err != nil || schedules != 2 || reminders != 2 || assigned != 0 {
+			t.Fatalf("legacy rows changed or acquired ownership: schedules=%d reminders=%d assigned=%d err=%v", schedules, reminders, assigned, err)
+		}
+		legacySchedule.ID, legacyReminder.ID = 0, 0
+		for _, retry := range []struct {
+			columns []clause.Column
+			row     any
+		}{
+			{[]clause.Column{{Name: "user_id"}, {Name: "client_key"}}, &legacySchedule},
+			{[]clause.Column{{Name: "user_id"}, {Name: "schedule_id"}, {Name: "occurrence_at"}}, &legacyReminder},
+		} {
+			result := orm.Clauses(clause.OnConflict{Columns: retry.columns, DoNothing: true}).Create(retry.row)
+			if result.Error != nil || result.RowsAffected != 0 {
+				t.Fatalf("legacy retry key changed: %v, inserted=%d", result.Error, result.RowsAffected)
+			}
+		}
+		stmt := func(query string, args ...any) {
+			t.Helper()
+			if _, err := db.ExecContext(ctx, query, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reject := func(query string, args ...any) {
+			t.Helper()
+			_, err := db.ExecContext(ctx, query, args...)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+				t.Fatalf("expected PostgreSQL foreign key rejection, got %v", err)
+			}
+		}
+		stmt(`INSERT INTO sys_tenants (code, name) VALUES ('other', 'fixture')`)
+		reject(`UPDATE work_schedules SET tenant_id = (SELECT id FROM sys_tenants WHERE code = 'other') WHERE id = $1`, schedule.ID)
+		stmt(`UPDATE work_schedules SET tenant_id = (SELECT tenant_id FROM sys_users WHERE id = 1) WHERE id = $1`, schedule.ID)
+		reject(`UPDATE work_schedule_notifications SET tenant_id = (SELECT id FROM sys_tenants WHERE code = 'other') WHERE id = $1`, reminder.ID)
+		reject(`UPDATE work_schedule_notifications SET tenant_id = (SELECT tenant_id FROM sys_users WHERE id = 1), user_id = 2 WHERE id = $1`, reminder.ID)
+		stmt(`UPDATE work_schedule_notifications SET tenant_id = (SELECT tenant_id FROM sys_users WHERE id = 1) WHERE id = $1`, reminder.ID)
+		second, err := ExpandSchedule(ctx, db, "maa_datascope_test")
+		if err != nil || second.Applied || second.TenantSchema != "expanded" {
+			t.Fatalf("repeat expansion was not a no-op: %+v, %v", second, err)
+		}
+	})
+
+	t.Run("failed reminder DDL rolls back the earlier schedule DDL", func(t *testing.T) {
+		fixture(t, "scope_schedule_expand_rollback", `
+			CREATE TABLE work_schedules (id bigint PRIMARY KEY, user_id bigint NOT NULL, deleted_at timestamptz);
+			CREATE TABLE work_schedule_notifications (id bigint PRIMARY KEY, schedule_id text NOT NULL, user_id bigint NOT NULL, deleted_at timestamptz);`)
+		apply(t)
+		_, err := ExpandSchedule(ctx, db, "maa_datascope_test")
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42804" {
+			t.Fatalf("expected a PostgreSQL type mismatch from the reminder constraint, got %v", err)
+		}
+		var artifacts int
+		err = db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema()
+			AND table_name IN ('work_schedules', 'work_schedule_notifications') AND column_name = 'tenant_id'`).Scan(&artifacts)
+		if err != nil || artifacts != 0 {
+			t.Fatalf("failed expansion left some DDL behind: %d, %v", artifacts, err)
 		}
 	})
 }

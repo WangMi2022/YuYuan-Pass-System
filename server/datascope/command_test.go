@@ -46,6 +46,21 @@ func TestCommandRedactsInvalidArguments(t *testing.T) {
 	}
 }
 
+func TestCommandRejectsUnconfirmedScheduleExpansionBeforeOpeningConfig(t *testing.T) {
+	for _, flags := range [][]string{
+		{"--expect-db", "maa_datascope_test"},
+		{"--confirm-schedule-expand"},
+		{"--expect-db", "maa_datascope_test", "--confirm-bootstrap"},
+		{"--expect-db", "maa_datascope_test", "--confirm-schedule-expand", "--confirm-bootstrap=false"},
+	} {
+		var output bytes.Buffer
+		args := append([]string{"expand-schedule", "--config", "missing-fixture.yaml"}, flags...)
+		if err := Run(context.Background(), args, &output); !errors.Is(err, ErrScheduleExpansionConfirmation) || output.Len() != 0 {
+			t.Fatalf("expected separate schedule confirmation before opening config, got %v and %q", err, output.String())
+		}
+	}
+}
+
 func TestModuleFlagOnlySupportsReadOnlySchedulePlan(t *testing.T) {
 	for _, args := range [][]string{
 		{"plan", "--config", "missing-fixture.yaml", "--module", "fixture-must-not-appear"},

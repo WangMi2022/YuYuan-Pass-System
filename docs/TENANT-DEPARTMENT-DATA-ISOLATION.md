@@ -207,7 +207,23 @@ PostgreSQL RLS 作为第二阶段防御：只有在应用过滤、迁移、连�
 - `notifications.parentIssues` 区分无效日程 ID（`invalid_schedule_id`）、无对应日程（`missing_schedule`）、日程软删（`deleted_schedule`）及父子用户不一致（`owner_mismatch`）。必须是同一个用户，仅属于同一租户或部门仍不算匹配；同一提醒可以同时计入 `ownerIssues` 和 `parentIssues`。
 - `verified` 表示用户已启用、租户及主部门有效、主关系唯一且吻合；提醒还要求父日程有效并属于同一用户。它不表示业务表已回填归属，也不表示行级隔离已启用。报告不输出用户、日程或提醒的 ID 与内容。
 
-开发验证可运行 `bash server/datascope/verify-postgres.sh`：脚本用一次性容器和合成数据重放组织初始化、重复运行、异常回滚和跨租户关联约束，并用编译后的命令核对日程和提醒的只读报告；不连接生产配置。
+#### 日程和提醒结构扩展（仅 DDL）
+
+`plan --module schedule` 的 `schedule.tenantSchema` 与 `schedule.schema` 独立：`unprepared` 表示这组字段与约束未安装，`partial` 表示存在不完整或不匹配的扩展，`expanded` 表示目标字段与约束齐备。它不统计已回填的行，也不表示数据隔离启用。
+
+先核对只读预检的目标数据库和 `schemaName`，确认组织结构已准备、日程及提醒表具备原有非空关联键。完成备份后进入维护窗口，暂停使用这两张表的服务与任务，排空旧 PostgreSQL 连接，再单独执行：
+
+```bash
+/app/server data-scope expand-schedule --config /app/config.yaml \
+  --expect-db "$expected_database" --confirm-schedule-expand
+```
+
+- 仅添加两个可空、无默认值的 `tenant_id`。日程的 `(tenant_id, user_id)` 关联账号；提醒的 `(tenant_id, schedule_id, user_id)` 必须同时匹配父日程的租户与同一个用户。保留旧索引和旧去重键，外键不级联删除历史数据。
+- 两张表在一个事务内扩展，锁等待和语句执行有上限；不接管普通继承子表、部分迁移或约束漂移，包括被停用的外键触发器、额外的租户字段检查约束。完整重复执行在锁内复核后报告 `applied: false`。
+- 未填写 `tenant_id` 的旧写入继续兼容；旧行不会自动填租户。DDL 提交后先重建应用的 PostgreSQL 连接池，再恢复服务和任务，避免旧连接缓存的 `SELECT *` 结果结构失效。
+- 应用查询、权限和定时任务不切换。仅发布二进制不会执行扩展，本命令也不初始化组织或回填数据。
+
+开发验证可运行 `bash server/datascope/verify-postgres.sh`：脚本在一次性 PostgreSQL 容器中使用合成数据，验证组织初始化、日程结构预检、扩展回滚、旧版 GORM 启动和写入兼容，以及跨租户和同租户不同用户的外键拒绝；不读取生产配置。
 
 ### 阶段 B：双写和观察
 

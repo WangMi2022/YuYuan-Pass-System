@@ -122,12 +122,8 @@ func Bootstrap(ctx context.Context, db *sql.DB, expectedDatabase string) (Bootst
 	if database != expectedDatabase {
 		return BootstrapResult{}, ErrDatabaseMismatch
 	}
-	var locked bool
-	if err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock($1)`, organizationLock).Scan(&locked); err != nil {
+	if err := lockDataScopeMigration(ctx, tx); err != nil {
 		return BootstrapResult{}, err
-	}
-	if !locked {
-		return BootstrapResult{}, ErrMigrationBusy
 	}
 	if err = requireLegacyIdentity(ctx, tx, schema); err != nil {
 		return BootstrapResult{}, err
@@ -201,6 +197,17 @@ func Bootstrap(ctx context.Context, db *sql.DB, expectedDatabase string) (Bootst
 		return BootstrapResult{}, err
 	}
 	return BootstrapResult{Report: after, UsersAssigned: usersAssigned, PrimaryMembershipsChanged: membershipsChanged}, nil
+}
+
+func lockDataScopeMigration(ctx context.Context, tx *sql.Tx) error {
+	var locked bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock($1)`, organizationLock).Scan(&locked); err != nil {
+		return err
+	}
+	if !locked {
+		return ErrMigrationBusy
+	}
+	return nil
 }
 
 func bindMigrationTarget(ctx context.Context, tx *sql.Tx) (string, string, error) {

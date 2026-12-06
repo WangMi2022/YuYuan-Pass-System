@@ -17,14 +17,19 @@ import (
 	"github.com/spf13/viper"
 )
 
-var ErrBootstrapConfirmation = errors.New("写入必须同时指定 --expect-db 和 --confirm-bootstrap")
+var (
+	ErrBootstrapConfirmation         = errors.New("写入必须同时指定 --expect-db 和 --confirm-bootstrap")
+	ErrScheduleExpansionConfirmation = errors.New("日程扩展必须同时指定 --expect-db 和 --confirm-schedule-expand")
+)
 
 const usage = `用法：
   server data-scope [plan] --config <配置路径> [--module schedule]
   server data-scope bootstrap --config <配置路径> --expect-db <数据库名> --confirm-bootstrap
+  server data-scope expand-schedule --config <配置路径> --expect-db <数据库名> --confirm-schedule-expand
 
 plan：只读统计 PostgreSQL 组织归属情况（默认）；--module schedule 追加个人日程及提醒的归属预检。
 bootstrap：初始化单组织旧库的默认租户、根部门和账号归属，不改变读取权限。
+expand-schedule：只扩展日程和提醒的可空租户归属结构，不回填或改变查询。
 `
 
 // Run is invoked in place of normal server initialization. It opens only the
@@ -32,14 +37,18 @@ bootstrap：初始化单组织旧库的默认租户、根部门和账号归属�
 // is started, and connection errors never echo a DSN.
 func Run(ctx context.Context, args []string, out io.Writer) error {
 	mode := "plan"
-	if len(args) != 0 && (args[0] == "plan" || args[0] == "bootstrap") {
-		mode, args = args[0], args[1:]
+	if len(args) != 0 {
+		switch args[0] {
+		case "plan", "bootstrap", "expand-schedule":
+			mode, args = args[0], args[1:]
+		}
 	}
 	flags := flag.NewFlagSet("data-scope", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	path := flags.String("config", "", "runtime config path")
 	expected := flags.String("expect-db", "", "expected PostgreSQL database")
 	confirm := flags.Bool("confirm-bootstrap", false, "acknowledge organization writes")
+	confirmSchedule := flags.Bool("confirm-schedule-expand", false, "acknowledge schedule schema expansion")
 	module := flags.String("module", "", "optional read-only business module")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		_, err = io.WriteString(out, usage)
@@ -47,20 +56,24 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	} else if err != nil || flags.NArg() != 0 {
 		return errors.New("数据归属命令参数无效，请使用 data-scope --help")
 	}
-	var hasModule bool
-	flags.Visit(func(arg *flag.Flag) {
-		if arg.Name == "module" {
-			hasModule = true
-		}
-	})
-	if hasModule && (mode != "plan" || *module != "schedule") {
+	seen := make(map[string]bool)
+	flags.Visit(func(arg *flag.Flag) { seen[arg.Name] = true })
+	if seen["module"] && (mode != "plan" || *module != "schedule") {
 		return errors.New("--module schedule 仅适用于只读 plan")
 	}
-	if mode == "bootstrap" && (strings.TrimSpace(*expected) == "" || !*confirm) {
-		return ErrBootstrapConfirmation
-	}
-	if mode == "plan" && (*expected != "" || *confirm) {
-		return errors.New("--expect-db 和 --confirm-bootstrap 仅适用于 bootstrap")
+	switch mode {
+	case "bootstrap":
+		if strings.TrimSpace(*expected) == "" || !*confirm || seen["confirm-schedule-expand"] {
+			return ErrBootstrapConfirmation
+		}
+	case "expand-schedule":
+		if strings.TrimSpace(*expected) == "" || !*confirmSchedule || seen["confirm-bootstrap"] {
+			return ErrScheduleExpansionConfirmation
+		}
+	case "plan":
+		if *expected != "" || *confirm || seen["confirm-schedule-expand"] {
+			return errors.New("写入确认参数不适用于只读 plan")
+		}
 	}
 	if strings.TrimSpace(*path) == "" {
 		return errors.New("需要通过 --config 指定配置文件")
@@ -86,13 +99,16 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	var result any
-	if mode == "bootstrap" {
+	switch mode {
+	case "bootstrap":
 		result, err = Bootstrap(ctx, db, *expected)
-	} else {
+	case "expand-schedule":
+		result, err = ExpandSchedule(ctx, db, *expected)
+	case "plan":
 		result, err = inspectPlan(ctx, db, *module == "schedule")
 	}
 	if err != nil {
-		if errors.Is(err, ErrDatabaseMismatch) || errors.Is(err, ErrUnsafeBootstrap) ||
+		if errors.Is(err, ErrDatabaseMismatch) || errors.Is(err, ErrUnsafeBootstrap) || errors.Is(err, ErrUnsafeScheduleExpansion) ||
 			errors.Is(err, ErrUninitializedDatabase) || errors.Is(err, ErrMigrationBusy) {
 			return err
 		}

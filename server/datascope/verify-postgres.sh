@@ -75,7 +75,7 @@ import json, sys
 report = json.load(sys.stdin)
 counts = {"total": 1, "softDeleted": 0, "verified": 0, "ownerIssues": {"organization_unverified": 1}}
 assert report["schema"] == "unprepared"
-assert report["schedule"] == {"schema": "available", "schedules": counts, "notifications": dict(counts, parentIssues={})}, report
+assert report["schedule"] == {"schema": "available", "tenantSchema": "unprepared", "schedules": counts, "notifications": dict(counts, parentIssues={})}, report
 print("Built CLI schedule plan: legacy owners stay unverified")'
 result=$(docker exec "$fixture" /maa-verify/maa-server data-scope bootstrap --config /tmp/fixture.yaml --expect-db maa_datascope_test --confirm-bootstrap)
 printf '%s\n' "$result" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["usersAssigned"]==1 and r["report"]["schema"]=="ready"; print("Built CLI bootstrap: verified in disposable fixture")'
@@ -85,7 +85,7 @@ import json, sys
 report = json.load(sys.stdin)
 counts = {"total": 1, "softDeleted": 0, "verified": 1, "ownerIssues": {}}
 assert report["schema"] == "ready"
-assert report["schedule"] == {"schema": "available", "schedules": counts, "notifications": dict(counts, parentIssues={})}, report
+assert report["schedule"] == {"schema": "available", "tenantSchema": "unprepared", "schedules": counts, "notifications": dict(counts, parentIssues={})}, report
 print("Built CLI schedule plan: exact user and verified primary relationship")'
 
 docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
@@ -121,7 +121,7 @@ printf '%s\n' "$schedule_plan" | python3 -c '
 import json, sys
 report = json.load(sys.stdin)["schedule"]
 assert report == {
-    "schema": "available",
+    "schema": "available", "tenantSchema": "unprepared",
     "schedules": {"total": 13, "softDeleted": 1, "verified": 2, "ownerIssues": {
         "invalid_user_id": 3, "missing_user": 1, "deleted_user": 1, "inactive_user": 1,
         "unassigned_organization": 1, "missing_primary_membership": 1,
@@ -174,3 +174,72 @@ docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v
   -c 'ALTER TABLE work_schedules RENAME TO fixture_schedules; ALTER TABLE work_schedule_notifications RENAME TO fixture_reminders'
 absent=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module schedule)
 printf '%s\n' "$absent" | python3 -c 'import json,sys; assert json.load(sys.stdin)["schedule"] == {"schema": "absent"}; print("Built CLI schedule plan: absent module is not empty data")'
+
+docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
+CREATE SCHEMA schedule_expand_cli;
+SET search_path = schedule_expand_cli;
+CREATE TABLE sys_users (id bigint PRIMARY KEY, deleted_at timestamptz, enable integer NOT NULL DEFAULT 1);
+CREATE TABLE sys_authorities (authority_id bigint PRIMARY KEY, deleted_at timestamptz);
+CREATE TABLE work_schedules (id bigint PRIMARY KEY, user_id bigint NOT NULL, deleted_at timestamptz);
+CREATE TABLE work_schedule_notifications (id bigint PRIMARY KEY, schedule_id bigint NOT NULL, user_id bigint NOT NULL, deleted_at timestamptz);
+INSERT INTO sys_users (id) VALUES (1);
+INSERT INTO sys_authorities VALUES (888, NULL);
+INSERT INTO work_schedules VALUES (10, 1, NULL);
+INSERT INTO work_schedule_notifications VALUES (20, 10, 1, NULL);
+SQL
+docker exec "$fixture" sh -ec 'umask 077; sed "s/sslmode=disable/sslmode=disable search_path=schedule_expand_cli/" /tmp/fixture.yaml > /tmp/expand.yaml'
+expand_schedule() {
+  docker exec "$fixture" /maa-verify/maa-server data-scope expand-schedule --config /tmp/expand.yaml --expect-db "$1" --confirm-schedule-expand
+}
+expect_expand_error() {
+  local report
+  if report=$(expand_schedule "$1" 2>"$scratch/expand.err"); then
+    printf 'An unsafe schedule expansion was accepted\n' >&2
+    exit 1
+  fi
+  test -z "$report"
+  python3 -c 'from pathlib import Path; import sys; assert sys.argv[2] in Path(sys.argv[1]).read_text()' "$scratch/expand.err" "$2"
+}
+expect_expand_error incorrect_fixture_db '连接的数据库与 --expect-db 不一致'
+expect_expand_error maa_datascope_test organization_structure_required
+docker exec "$fixture" /maa-verify/maa-server data-scope bootstrap --config /tmp/expand.yaml --expect-db maa_datascope_test --confirm-bootstrap >/dev/null
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications ALTER COLUMN schedule_id DROP NOT NULL'
+expect_expand_error maa_datascope_test nullable_legacy_keys
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications ALTER COLUMN schedule_id SET NOT NULL'
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'CREATE TABLE schedule_expand_cli.fixture_inherited_reminders () INHERITS (schedule_expand_cli.work_schedule_notifications)'
+expect_expand_error maa_datascope_test incomplete_schedule_schema
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE schedule_expand_cli.fixture_inherited_reminders NO INHERIT schedule_expand_cli.work_schedule_notifications'
+printf 'Built CLI expand-schedule: wrong database, unprepared org and unsafe legacy join shapes rejected\n'
+expanded=$(expand_schedule maa_datascope_test)
+printf '%s\n' "$expanded" | python3 -c 'import json,sys; assert json.load(sys.stdin)=={"schemaName":"schedule_expand_cli","tenantSchema":"expanded","applied":True}; print("Built CLI expand-schedule: structure applied on explicit target")'
+repeated=$(expand_schedule maa_datascope_test)
+printf '%s\n' "$repeated" | python3 -c 'import json,sys; assert json.load(sys.stdin)=={"schemaName":"schedule_expand_cli","tenantSchema":"expanded","applied":False}; print("Built CLI expand-schedule: intact expansion is a no-op")'
+expanded_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand.yaml --module schedule)
+printf '%s\n' "$expanded_plan" | python3 -c 'import json,sys; r=json.load(sys.stdin)["schedule"]; assert r["tenantSchema"]=="expanded" and r["schedules"]["total"]==r["notifications"]["total"]==1; print("Built CLI schedule plan: expanded structure without backfill")'
+expect_partial_expansion() {
+  docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand.yaml --module schedule \
+    | python3 -c 'import json,sys; assert json.load(sys.stdin)["schedule"]["tenantSchema"]=="partial"'
+  expect_expand_error maa_datascope_test partial_schedule_expansion
+}
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications DISABLE TRIGGER ALL'
+expect_partial_expansion
+printf 'Built CLI expand-schedule: disabled referential integrity triggers are not accepted\n'
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications ENABLE TRIGGER ALL' \
+  -c 'ALTER TABLE schedule_expand_cli.work_schedule_notifications ADD CONSTRAINT fixture_requires_tenant CHECK (tenant_id IS NOT NULL) NOT VALID'
+expect_partial_expansion
+printf 'Built CLI expand-schedule: a CHECK breaking legacy NULL writes is not accepted\n'
+docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
+SET search_path = schedule_expand_cli;
+ALTER TABLE work_schedule_notifications DROP CONSTRAINT fixture_requires_tenant;
+ALTER TABLE work_schedule_notifications DROP CONSTRAINT fk_work_schedule_notifications_tenant_parent,
+    ADD CONSTRAINT fk_work_schedule_notifications_tenant_parent
+      FOREIGN KEY (schedule_id) REFERENCES work_schedules (id) ON DELETE RESTRICT;
+SQL
+expect_partial_expansion
+printf 'Built CLI expand-schedule: a same-name but wrong foreign key is not accepted\n'
