@@ -1,0 +1,47 @@
+package datascope
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/WangMi2022/mit-assets-admin/server/config"
+	"github.com/jackc/pgx/v5"
+)
+
+func TestPostgresDSNPreservesEmptyAndQuotedPassword(t *testing.T) {
+	for _, password := range []string{"", `fixture's quoted \ password`} {
+		pg := config.Pgsql{GeneralDB: config.GeneralDB{
+			Path: "127.0.0.1", Port: "5432", Username: "fixture", Dbname: "maa_datascope_test", Password: password, Config: "sslmode=disable",
+		}}
+		parsed, err := pgx.ParseConfig(postgresDSN(pg))
+		if err != nil || parsed.Password != password || parsed.Database != pg.Dbname || parsed.User != pg.Username {
+			t.Fatal("invalid PostgreSQL connection fields from runtime configuration")
+		}
+	}
+}
+
+func TestCommandRejectsUnconfirmedBootstrapBeforeOpeningConfig(t *testing.T) {
+	var output bytes.Buffer
+	for _, args := range [][]string{
+		{"bootstrap", "--config", "missing-fixture.yaml", "--expect-db", "maa_datascope_test"},
+		{"bootstrap", "--config", "missing-fixture.yaml", "--confirm-bootstrap"},
+	} {
+		if err := Run(context.Background(), args, &output); !errors.Is(err, ErrBootstrapConfirmation) {
+			t.Fatalf("got %v, want the bootstrap confirmation error", err)
+		}
+	}
+	if output.Len() != 0 {
+		t.Fatal("must not output a report for a command that did not run")
+	}
+}
+
+func TestCommandRedactsInvalidArguments(t *testing.T) {
+	var output bytes.Buffer
+	err := Run(context.Background(), []string{"--password=fixture-must-not-appear"}, &output)
+	if err == nil || strings.Contains(err.Error()+output.String(), "fixture-must-not-appear") {
+		t.Fatalf("expected a generic argument error without echoing user input: %v", err)
+	}
+}
