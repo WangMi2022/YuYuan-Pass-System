@@ -96,6 +96,17 @@ func (s *workScheduleService) ListOccurrences(ctx context.Context, userID uint, 
 }
 
 func (s *workScheduleService) Create(ctx context.Context, userID uint, payload scheduleRequest.WorkScheduleUpsert) (scheduleResponse.WorkSchedule, error) {
+	return s.create(ctx, userID, payload, false)
+}
+
+// CreateOnce reuses an active schedule with the caller's stable client key only
+// after payload and (when enabled) current tenant verification. It never changes
+// the existing schedule. Concurrent first inserts can fail and be retried.
+func (s *workScheduleService) CreateOnce(ctx context.Context, userID uint, payload scheduleRequest.WorkScheduleUpsert) (scheduleResponse.WorkSchedule, error) {
+	return s.create(ctx, userID, payload, true)
+}
+
+func (s *workScheduleService) create(ctx context.Context, userID uint, payload scheduleRequest.WorkScheduleUpsert, reuseExisting bool) (scheduleResponse.WorkSchedule, error) {
 	if userID == 0 {
 		return scheduleResponse.WorkSchedule{}, errors.New("用户未登录")
 	}
@@ -104,9 +115,12 @@ func (s *workScheduleService) Create(ctx context.Context, userID uint, payload s
 		return scheduleResponse.WorkSchedule{}, err
 	}
 	if schedule.ClientKey == "" {
+		if reuseExisting {
+			return scheduleResponse.WorkSchedule{}, errors.New("请提供日程客户端标识")
+		}
 		schedule.ClientKey = "server-" + uuid.NewString()
 	}
-	if err = createScheduleRecord(global.MAA_DB.WithContext(ctx), &schedule); err != nil {
+	if err = createScheduleRecord(global.MAA_DB.WithContext(ctx), &schedule, reuseExisting); err != nil {
 		return scheduleResponse.WorkSchedule{}, err
 	}
 	return toScheduleResponse(schedule), nil

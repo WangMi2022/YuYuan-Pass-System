@@ -54,8 +54,32 @@ func withinScheduleTenantWrite(db *gorm.DB, write func(*gorm.DB) error) error {
 	})
 }
 
-func createScheduleRecord(db *gorm.DB, schedule *model.WorkSchedule) error {
+// A retry reads before inserting; a real insert error is never treated as a
+// successful retry. This avoids dialect-specific duplicate-error/upsert behavior.
+func reuseScheduleRecord(db *gorm.DB, schedule *model.WorkSchedule, tenantID int64) (bool, error) {
+	query := ownedScheduleQuery(db, schedule.UserID).Where("client_key = ?", schedule.ClientKey)
+	if tenantID > 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	var existing model.WorkSchedule
+	err := query.First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	*schedule = existing
+	return true, nil
+}
+
+func createScheduleRecord(db *gorm.DB, schedule *model.WorkSchedule, reuseExisting bool) error {
 	if !scheduleTenantDualWriteEnabled() {
+		if reuseExisting {
+			if found, err := reuseScheduleRecord(db, schedule, 0); err != nil || found {
+				return err
+			}
+		}
 		return db.Create(schedule).Error
 	}
 	return withinScheduleTenantWrite(db, func(tx *gorm.DB) error {
@@ -66,6 +90,11 @@ func createScheduleRecord(db *gorm.DB, schedule *model.WorkSchedule) error {
 		}
 		if err != nil {
 			return err
+		}
+		if reuseExisting {
+			if found, err := reuseScheduleRecord(tx, schedule, tenantID); err != nil || found {
+				return err
+			}
 		}
 		row := tenantScheduleInsert{WorkSchedule: *schedule, TenantID: tenantID}
 		if err := tx.Table(schedule.TableName()).Create(&row).Error; err != nil {

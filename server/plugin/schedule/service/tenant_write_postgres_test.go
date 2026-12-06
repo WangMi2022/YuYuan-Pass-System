@@ -178,6 +178,11 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 	if !t.Run("global reminder scan before tenant expansion", checkReminderScan) {
 		return
 	}
+	if !t.Run("legacy retry before tenant expansion", func(t *testing.T) {
+		verifyLegacyCreateOnce(t, orm, ctx, backendPID)
+	}) {
+		return
+	}
 	if _, err := datascope.Bootstrap(ctx, db, "maa_datascope_test"); err != nil {
 		t.Fatal(err)
 	}
@@ -199,6 +204,10 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 		if pid := calendarBackend(t); pid != backendPID {
 			t.Fatalf("reminder backend changed during verification: %d -> %d", backendPID, pid)
 		}
+	})
+
+	t.Run("legacy retry after tenant expansion on the same connection", func(t *testing.T) {
+		verifyLegacyCreateOnce(t, orm, ctx, backendPID)
 	})
 
 	t.Run("inbox listing does not require reading the added tenant column", func(t *testing.T) {
@@ -241,6 +250,10 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 		INSERT INTO sys_departments (id, tenant_id, code, name, path) VALUES (200, 20, 'root', 'fixture', '/');
 		INSERT INTO sys_users (id, enable, tenant_id, primary_department_id) VALUES (7, 1, 20, 200);
 		INSERT INTO sys_user_departments (tenant_id, user_id, department_id, is_primary) VALUES (20, 7, 200, true);`)
+
+	t.Run("tenant retries verify the actor and stored ownership", func(t *testing.T) {
+		verifyTenantCreateOnce(t, orm, ctx)
+	})
 
 	t.Run("authenticated create writes the actor tenant instead of the default", func(t *testing.T) {
 		t.Setenv("MAA_SCHEDULE_TENANT_DUAL_WRITE", "true")

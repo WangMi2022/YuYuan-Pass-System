@@ -21,7 +21,6 @@ import (
 	invoiceModel "github.com/WangMi2022/mit-assets-admin/server/plugin/invoice/model"
 	invoiceRequest "github.com/WangMi2022/mit-assets-admin/server/plugin/invoice/model/request"
 	invoiceService "github.com/WangMi2022/mit-assets-admin/server/plugin/invoice/service"
-	scheduleModel "github.com/WangMi2022/mit-assets-admin/server/plugin/schedule/model"
 	scheduleRequest "github.com/WangMi2022/mit-assets-admin/server/plugin/schedule/model/request"
 	scheduleService "github.com/WangMi2022/mit-assets-admin/server/plugin/schedule/service"
 	"github.com/WangMi2022/mit-assets-admin/server/plugin/smart/model"
@@ -1171,14 +1170,12 @@ func (s *smartService) AcceptDraft(ctx context.Context, userID, authorityID uint
 	switch draft.DraftType {
 	case model.DraftTypeSchedule:
 		payload := draft.Payload
-		clientKey := fmt.Sprint(payload["clientKey"])
-		created, err := scheduleService.WorkSchedule.Create(ctx, userID, scheduleRequest.WorkScheduleUpsert{ClientKey: clientKey, Title: fmt.Sprint(payload["title"]), Date: fmt.Sprint(payload["date"]), Time: fmt.Sprint(payload["time"]), Type: "announcement", Note: scheduleDraftNote(payload)})
+		clientKey, _ := payload["clientKey"].(string)
+		title, _ := payload["title"].(string)
+		date, _ := payload["date"].(string)
+		scheduleTime, _ := payload["time"].(string)
+		created, err := scheduleService.WorkSchedule.CreateOnce(ctx, userID, scheduleRequest.WorkScheduleUpsert{ClientKey: clientKey, Title: title, Date: date, Time: scheduleTime, Type: "announcement", Note: scheduleDraftNote(payload)})
 		if err != nil {
-			var existing scheduleModel.WorkSchedule
-			if lookupErr := global.MAA_DB.WithContext(ctx).Where("user_id = ? AND client_key = ?", userID, clientKey).First(&existing).Error; lookupErr == nil {
-				result = existing
-				break
-			}
 			return revert(err)
 		}
 		result = created
