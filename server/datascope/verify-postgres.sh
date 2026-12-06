@@ -75,8 +75,12 @@ import json, sys
 report = json.load(sys.stdin)
 counts = {"total": 1, "softDeleted": 0, "verified": 0, "ownerIssues": {"organization_unverified": 1}}
 assert report["schema"] == "unprepared"
-assert report["schedule"] == {"schema": "available", "tenantSchema": "unprepared", "schedules": counts, "notifications": dict(counts, parentIssues={})}, report
-print("Built CLI schedule plan: legacy owners stay unverified")'
+assert report["schedule"] == {
+    "schema": "available", "tenantSchema": "unprepared",
+    "backfill": {"state": "blocked", "blockers": ["organization_not_ready", "schedule_tenant_schema_not_expanded"]},
+    "schedules": counts, "notifications": dict(counts, parentIssues={}),
+}, report
+print("Built CLI schedule plan: legacy owners stay unverified, backfill counts withheld")'
 result=$(docker exec "$fixture" /maa-verify/maa-server data-scope bootstrap --config /tmp/fixture.yaml --expect-db maa_datascope_test --confirm-bootstrap)
 printf '%s\n' "$result" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["usersAssigned"]==1 and r["report"]["schema"]=="ready"; print("Built CLI bootstrap: verified in disposable fixture")'
 ready_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/fixture.yaml --module schedule)
@@ -85,7 +89,11 @@ import json, sys
 report = json.load(sys.stdin)
 counts = {"total": 1, "softDeleted": 0, "verified": 1, "ownerIssues": {}}
 assert report["schema"] == "ready"
-assert report["schedule"] == {"schema": "available", "tenantSchema": "unprepared", "schedules": counts, "notifications": dict(counts, parentIssues={})}, report
+assert report["schedule"] == {
+    "schema": "available", "tenantSchema": "unprepared",
+    "backfill": {"state": "blocked", "blockers": ["schedule_tenant_schema_not_expanded"]},
+    "schedules": counts, "notifications": dict(counts, parentIssues={}),
+}, report
 print("Built CLI schedule plan: exact user and verified primary relationship")'
 
 docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
@@ -122,6 +130,7 @@ import json, sys
 report = json.load(sys.stdin)["schedule"]
 assert report == {
     "schema": "available", "tenantSchema": "unprepared",
+    "backfill": {"state": "blocked", "blockers": ["schedule_tenant_schema_not_expanded"]},
     "schedules": {"total": 13, "softDeleted": 1, "verified": 2, "ownerIssues": {
         "invalid_user_id": 3, "missing_user": 1, "deleted_user": 1, "inactive_user": 1,
         "unassigned_organization": 1, "missing_primary_membership": 1,
@@ -219,10 +228,106 @@ printf '%s\n' "$expanded" | python3 -c 'import json,sys; assert json.load(sys.st
 repeated=$(expand_schedule maa_datascope_test)
 printf '%s\n' "$repeated" | python3 -c 'import json,sys; assert json.load(sys.stdin)=={"schemaName":"schedule_expand_cli","tenantSchema":"expanded","applied":False}; print("Built CLI expand-schedule: intact expansion is a no-op")'
 expanded_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand.yaml --module schedule)
-printf '%s\n' "$expanded_plan" | python3 -c 'import json,sys; r=json.load(sys.stdin)["schedule"]; assert r["tenantSchema"]=="expanded" and r["schedules"]["total"]==r["notifications"]["total"]==1; print("Built CLI schedule plan: expanded structure without backfill")'
+printf '%s\n' "$expanded_plan" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)["schedule"]
+assert r["tenantSchema"] == "expanded" and r["schedules"]["total"] == r["notifications"]["total"] == 1
+assert r["backfill"] == {
+    "state": "available", "blockers": [],
+    "schedules": {"candidates": 1, "alreadyAssigned": 0, "blocked": {}},
+    "notifications": {"candidates": 0, "alreadyAssigned": 0, "waitingForParent": 1, "blocked": {}},
+}, r
+print("Built CLI schedule backfill plan: reminder waits for its exact parent to be filled")'
+
+docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
+SET search_path = schedule_expand_cli;
+INSERT INTO sys_tenants (code, name) VALUES ('other', 'synthetic tenant');
+INSERT INTO sys_departments (tenant_id, code, name, path)
+    SELECT id, 'root', 'synthetic department', '/' FROM sys_tenants WHERE code = 'other';
+INSERT INTO sys_users (id, tenant_id, primary_department_id, enable)
+    SELECT 2, d.tenant_id, d.id, 1 FROM sys_departments d JOIN sys_tenants t ON t.id = d.tenant_id WHERE t.code = 'other'
+    UNION ALL
+    SELECT fixture.id, u.tenant_id, u.primary_department_id, fixture.enable FROM sys_users u
+    CROSS JOIN (VALUES (3, 1), (4, 2)) fixture(id, enable) WHERE u.id = 1;
+INSERT INTO sys_users (id) VALUES (5);
+INSERT INTO sys_user_departments (tenant_id, user_id, department_id, is_primary)
+    SELECT tenant_id, id, primary_department_id, true FROM sys_users WHERE id IN (2, 3, 4);
+UPDATE work_schedules SET tenant_id = (SELECT tenant_id FROM sys_users WHERE id = 1) WHERE id = 10;
+INSERT INTO work_schedules (id, user_id, deleted_at, tenant_id) VALUES
+    (11, 1, NULL, NULL), (12, 2, NULL, (SELECT tenant_id FROM sys_users WHERE id = 2)),
+    (13, 4, NULL, NULL), (14, 1, CURRENT_TIMESTAMP, NULL), (16, 5, NULL, NULL);
+INSERT INTO work_schedule_notifications (id, schedule_id, user_id, deleted_at, tenant_id) VALUES
+    (21, 10, 1, NULL, (SELECT tenant_id FROM sys_users WHERE id = 1)),
+    (22, 12, 2, NULL, NULL), (23, 10, 3, NULL, NULL), (24, 11, 1, NULL, NULL),
+    (25, 14, 1, NULL, NULL), (26, 10, 1, CURRENT_TIMESTAMP, NULL),
+    (27, 999, 1, NULL, NULL), (31, 13, 4, NULL, NULL), (32, 16, 5, NULL, NULL);
+-- Simulate mismatched values left by a historical import into this disposable database.
+-- The resulting catalog shape is intact, so a rehearsal still has to flag row drift.
+BEGIN;
+ALTER TABLE work_schedules DISABLE TRIGGER ALL;
+ALTER TABLE work_schedule_notifications DISABLE TRIGGER ALL;
+INSERT INTO work_schedules (id, user_id, tenant_id) VALUES (15, 1, (SELECT tenant_id FROM sys_users WHERE id = 2));
+INSERT INTO work_schedule_notifications (id, schedule_id, user_id, tenant_id) VALUES
+    (28, 15, 1, NULL), (29, 10, 1, (SELECT tenant_id FROM sys_users WHERE id = 2)),
+    (30, 11, 1, (SELECT tenant_id FROM sys_users WHERE id = 1));
+ALTER TABLE work_schedule_notifications ENABLE TRIGGER ALL;
+ALTER TABLE work_schedules ENABLE TRIGGER ALL;
+COMMIT;
+GRANT USAGE ON SCHEMA schedule_expand_cli TO maa_fixture_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA schedule_expand_cli TO maa_fixture_reader;
+SQL
+docker exec "$fixture" sh -ec 'umask 077; sed s/maa_fixture$/maa_fixture_reader/ /tmp/expand.yaml > /tmp/expand-reader.yaml'
+rehearse_schedule() {
+  docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand-reader.yaml --module schedule
+}
+rehearsal=$(rehearse_schedule)
+printf '%s\n' "$rehearsal" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+assert report["schema"] == "ready" and not report["canBootstrap"] and "multiple_tenants" in report["blockers"], report
+schedule = report["schedule"]
+backfill = schedule["backfill"]
+assert backfill == {
+    "state": "available", "blockers": [],
+    "schedules": {"candidates": 1, "alreadyAssigned": 2, "blocked": {
+        "inactive_user": 1, "tenant_mismatch": 1, "unassigned_organization": 1,
+    }},
+    "notifications": {"candidates": 2, "alreadyAssigned": 1, "waitingForParent": 1, "blocked": {
+        "owner_mismatch": 1, "deleted_schedule": 1, "missing_schedule": 1, "inactive_user": 1,
+        "tenant_mismatch": 1, "parent_tenant_mismatch": 2, "unassigned_organization": 1,
+    }},
+}, schedule
+for table in ("schedules", "notifications"):
+    b = backfill[table]
+    assert schedule[table]["softDeleted"] == 1
+    assert schedule[table]["total"] - schedule[table]["softDeleted"] == b["candidates"] + b["alreadyAssigned"] + b.get("waitingForParent", 0) + sum(b["blocked"].values())
+print("Built CLI schedule backfill plan: read-only multi-tenant, exact owner, stored drift and soft-delete verified")'
+
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'UPDATE schedule_expand_cli.work_schedule_notifications n SET tenant_id = s.tenant_id FROM schedule_expand_cli.work_schedules s WHERE n.id = 20 AND n.schedule_id = s.id'
+rehearse_schedule | python3 -c '
+import json, sys
+b = json.load(sys.stdin)["schedule"]["backfill"]["notifications"]
+assert b["candidates"] == 1 and b["alreadyAssigned"] == 2 and b["waitingForParent"] == 1, b
+print("Built CLI schedule backfill plan: a completed fixture assignment is no longer a candidate")'
+
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE schedule_expand_cli.sys_user_departments RENAME COLUMN is_primary TO fixture_primary'
+rehearse_schedule | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+assert r["schema"] == "partial" and r["schedule"]["tenantSchema"] == "expanded", r
+assert r["schedule"]["backfill"] == {"state": "blocked", "blockers": ["organization_not_ready"]}, r
+print("Built CLI schedule backfill plan: expanded tables do not bypass partial organization")'
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE schedule_expand_cli.sys_user_departments RENAME COLUMN fixture_primary TO is_primary'
+
 expect_partial_expansion() {
-  docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/expand.yaml --module schedule \
-    | python3 -c 'import json,sys; assert json.load(sys.stdin)["schedule"]["tenantSchema"]=="partial"'
+  rehearse_schedule | python3 -c '
+import json, sys
+s = json.load(sys.stdin)["schedule"]
+assert s["tenantSchema"] == "partial", s
+assert s["backfill"] == {"state": "blocked", "blockers": ["schedule_tenant_schema_not_expanded"]}, s'
   expect_expand_error maa_datascope_test partial_schedule_expansion
 }
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
@@ -237,6 +342,8 @@ printf 'Built CLI expand-schedule: a CHECK breaking legacy NULL writes is not ac
 docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
 SET search_path = schedule_expand_cli;
 ALTER TABLE work_schedule_notifications DROP CONSTRAINT fixture_requires_tenant;
+-- Remove the synthetic orphan so this case isolates the wrong key definition.
+DELETE FROM work_schedule_notifications WHERE id = 27;
 ALTER TABLE work_schedule_notifications DROP CONSTRAINT fk_work_schedule_notifications_tenant_parent,
     ADD CONSTRAINT fk_work_schedule_notifications_tenant_parent
       FOREIGN KEY (schedule_id) REFERENCES work_schedules (id) ON DELETE RESTRICT;

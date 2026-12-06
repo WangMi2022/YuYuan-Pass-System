@@ -12,9 +12,9 @@ var schedulePlanSQL string
 
 // Keep the legacy and partial-schema path free of references to tables or
 // columns that only exist after organization expansion.
-const unverifiedOrganization = `SELECT NULL::bigint AS id, NULL::text AS issue WHERE false`
+const unverifiedOrganization = `SELECT NULL::bigint AS id, NULL::bigint AS tenant_id, NULL::text AS issue WHERE false`
 
-const verifiedOrganization = `SELECT u.id, CASE
+const verifiedOrganization = `SELECT u.id, u.tenant_id, CASE
 	WHEN u.tenant_id IS NULL AND u.primary_department_id IS NULL AND m.total = 0 THEN 'unassigned_organization'
 	WHEN COALESCE(u.tenant_id, 0) <= 0 OR COALESCE(u.primary_department_id, 0) <= 0
 		OR t.id IS NULL OR d.id IS NULL OR m.total > 1 OR m.total <> m.matching THEN 'conflicting_organization'
@@ -36,6 +36,34 @@ type ScheduleReport struct {
 	TenantSchema  string                      `json:"tenantSchema,omitempty"`
 	Schedules     *ScheduleCounts             `json:"schedules,omitempty"`
 	Notifications *ScheduleNotificationCounts `json:"notifications,omitempty"`
+	Backfill      *ScheduleBackfillReport     `json:"backfill,omitempty"`
+}
+
+type ScheduleBackfillReport struct {
+	State         string                  `json:"state"`
+	Blockers      []string                `json:"blockers"`
+	Schedules     *ScheduleBackfillCounts `json:"schedules,omitempty"`
+	Notifications *ScheduleBackfillCounts `json:"notifications,omitempty"`
+}
+
+type ScheduleBackfillCounts struct {
+	Candidates       int64            `json:"candidates"`
+	AlreadyAssigned  int64            `json:"alreadyAssigned"`
+	WaitingForParent int64            `json:"waitingForParent,omitempty"`
+	Blocked          map[string]int64 `json:"blocked"`
+}
+
+func (c *ScheduleBackfillCounts) add(status string, count int64) {
+	switch status {
+	case "candidate":
+		c.Candidates += count
+	case "already_assigned":
+		c.AlreadyAssigned += count
+	case "waiting_for_parent":
+		c.WaitingForParent += count
+	default:
+		c.Blocked[status] += count
+	}
 }
 
 type ScheduleCounts struct {
@@ -122,31 +150,51 @@ func inspectSchedule(ctx context.Context, tx *sql.Tx, state string, organization
 			ParentIssues:   make(map[string]int64),
 		},
 	}
+	backfill := &ScheduleBackfillReport{State: "blocked", Blockers: []string{}}
+	report.Backfill = backfill
 	organizationSQL := unverifiedOrganization
 	if organizationReady {
 		organizationSQL = verifiedOrganization
+	} else {
+		backfill.Blockers = append(backfill.Blockers, "organization_not_ready")
 	}
-	// Both fragments are static; never interpolate schema or other input.
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(schedulePlanSQL, organizationSQL))
+	if tenantSchema != "expanded" {
+		backfill.Blockers = append(backfill.Blockers, "schedule_tenant_schema_not_expanded")
+	}
+	canRehearse := len(backfill.Blockers) == 0
+	scheduleTenant, notificationTenant := "NULL::bigint", "NULL::bigint"
+	if canRehearse {
+		backfill.State = "available"
+		backfill.Schedules = &ScheduleBackfillCounts{Blocked: make(map[string]int64)}
+		backfill.Notifications = &ScheduleBackfillCounts{Blocked: make(map[string]int64)}
+		scheduleTenant, notificationTenant = "s.tenant_id", "n.tenant_id"
+	}
+	// Only static fragments vary with the shape; never interpolate user input.
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(schedulePlanSQL, organizationSQL, scheduleTenant, notificationTenant), canRehearse)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var notification, deleted bool
-		var ownerIssue, parentIssue string
+		var ownerIssue, parentIssue, backfillStatus string
 		var count int64
-		if err := rows.Scan(&notification, &deleted, &ownerIssue, &parentIssue, &count); err != nil {
+		if err := rows.Scan(&notification, &deleted, &ownerIssue, &parentIssue, &backfillStatus, &count); err != nil {
 			return nil, err
 		}
 		counts := report.Schedules
+		preview := backfill.Schedules
 		if notification {
 			counts = &report.Notifications.ScheduleCounts
+			preview = backfill.Notifications
 		}
 		counts.Total += count
 		if deleted {
 			counts.SoftDeleted += count
 			continue
+		}
+		if preview != nil {
+			preview.add(backfillStatus, count)
 		}
 		if ownerIssue != "" {
 			counts.OwnerIssues[ownerIssue] += count

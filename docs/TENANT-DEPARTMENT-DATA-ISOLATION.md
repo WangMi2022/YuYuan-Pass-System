@@ -207,6 +207,14 @@ PostgreSQL RLS 作为第二阶段防御：只有在应用过滤、迁移、连�
 - `notifications.parentIssues` 区分无效日程 ID（`invalid_schedule_id`）、无对应日程（`missing_schedule`）、日程软删（`deleted_schedule`）及父子用户不一致（`owner_mismatch`）。必须是同一个用户，仅属于同一租户或部门仍不算匹配；同一提醒可以同时计入 `ownerIssues` 和 `parentIssues`。
 - `verified` 表示用户已启用、租户及主部门有效、主关系唯一且吻合；提醒还要求父日程有效并属于同一用户。它不表示业务表已回填归属，也不表示行级隔离已启用。报告不输出用户、日程或提醒的 ID 与内容。
 
+##### 日程和提醒回填预演（只读）
+
+同一个 `plan --module schedule` 报告在 `schedule.backfill` 给出预演。仅在组织 `schema: ready` 且 `schedule.tenantSchema: expanded` 时计算回填数量。结构不齐备时，该节显示 `state: blocked` 和 `blockers`（`organization_not_ready`、`schedule_tenant_schema_not_expanded`），省略无法可靠计算的数量；日程表本身不可读时维持原来的 `schedule.schema` 状态。
+
+- `state: available` 只表示可以统计，不表示所有记录都通过。每条未软删记录只计入一个位置：`candidates`（空归属、验证通过）、`alreadyAssigned`（已填且正确）、`waitingForParent`（仅提醒）或按原因分组的 `blocked`。
+- 只从验证过的用户组织关系取目标租户，不用默认租户猜测。提醒只有在同一用户的有效父日程已填正确租户后才成为 `candidates`；双方都为空时计入 `waitingForParent`。不覆盖已有值，记录或父日程租户不符合时分别报告 `tenant_mismatch`、`parent_tenant_mismatch`。若同时有多项问题，本节优先归入用户问题，其次为父子关联问题；原预检仍分别统计两类问题。
+- 预演不返回行 ID，不执行写入，也不作为回填授权。后续回填须先处理日程，再重新核对提醒，并在写入时重新验证归属。
+
 #### 日程和提醒结构扩展（仅 DDL）
 
 `plan --module schedule` 的 `schedule.tenantSchema` 与 `schedule.schema` 独立：`unprepared` 表示这组字段与约束未安装，`partial` 表示存在不完整或不匹配的扩展，`expanded` 表示目标字段与约束齐备。它不统计已回填的行，也不表示数据隔离启用。
