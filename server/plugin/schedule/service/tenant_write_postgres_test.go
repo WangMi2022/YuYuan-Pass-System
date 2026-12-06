@@ -59,6 +59,15 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 	global.MAA_DB = orm
 	t.Cleanup(func() { global.MAA_DB = previous })
 
+	t.Run("inbox requires the recipient's active parent before tenant expansion", func(t *testing.T) {
+		tx := orm.WithContext(ctx).Begin()
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		defer tx.Rollback()
+		verifyScheduleInbox(t, tx)
+	})
+
 	payload := scheduleRequest.WorkScheduleUpsert{Title: "fixture", Date: "2030-01-04", Time: "09:15", Type: "task"}
 	t.Setenv("MAA_SCHEDULE_TENANT_DUAL_WRITE", "")
 	if _, err := WorkSchedule.Create(ctx, 1, payload); err != nil {
@@ -70,6 +79,43 @@ func TestScheduleTenantDualWritePostgres(t *testing.T) {
 	if _, err := datascope.ExpandSchedule(ctx, db, "maa_datascope_test"); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("inbox listing does not require reading the added tenant column", func(t *testing.T) {
+		tx := orm.WithContext(ctx).Begin()
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		defer tx.Rollback()
+		parent := model.WorkSchedule{UserID: 1, ClientKey: "column-grants-fixture", Title: "fixture", ScheduleDate: "2030-01-05", ScheduleTime: "09:00", Type: "task"}
+		if err := tx.Create(&parent).Error; err != nil {
+			t.Fatal(err)
+		}
+		n := model.WorkScheduleNotification{UserID: 1, ScheduleID: parent.ID, Title: "fixture", Content: "fixture reminder", OccurrenceAt: time.Date(2030, time.January, 5, 9, 0, 0, 0, time.UTC)}
+		if err := tx.Create(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		// Grant the legacy model's columns, but not the additive tenant column.
+		if err := tx.Exec(`CREATE ROLE maa_fixture_inbox_columns NOLOGIN;
+			GRANT USAGE ON SCHEMA scope_schedule_dual_write TO maa_fixture_inbox_columns;
+			GRANT SELECT (id, user_id, deleted_at) ON work_schedules TO maa_fixture_inbox_columns;
+			GRANT SELECT (id, created_at, updated_at, deleted_at, user_id, schedule_id, occurrence_at, title, content, read_at)
+				ON work_schedule_notifications TO maa_fixture_inbox_columns;
+			SET LOCAL ROLE maa_fixture_inbox_columns`).Error; err != nil {
+			t.Fatal(err)
+		}
+		current := global.MAA_DB
+		global.MAA_DB = tx
+		defer func() { global.MAA_DB = current }()
+		inbox, err := WorkSchedule.Notifications(ctx, 1, 12)
+		if err != nil || inbox.UnreadCount != 1 || len(inbox.List) != 1 {
+			t.Fatalf("legacy column grants: want one unread reminder; got count %d, list length %d, error %v", inbox.UnreadCount, len(inbox.List), err)
+		}
+		item := inbox.List[0]
+		if item.ID != n.ID || item.ScheduleID != parent.ID || item.Title != n.Title || item.Content != n.Content || !item.OccurrenceAt.Equal(n.OccurrenceAt) || item.IsRead {
+			t.Fatal("inbox did not return the expected response fields")
+		}
+	})
+
 	exec(`INSERT INTO sys_tenants (id, code, name) VALUES (20, 'tenant20', 'fixture');
 		INSERT INTO sys_departments (id, tenant_id, code, name, path) VALUES (200, 20, 'root', 'fixture', '/');
 		INSERT INTO sys_users (id, enable, tenant_id, primary_department_id) VALUES (7, 1, 20, 200);

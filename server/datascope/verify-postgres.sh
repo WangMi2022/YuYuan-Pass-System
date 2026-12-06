@@ -456,12 +456,13 @@ assert observation == {
     "schedules": {"legacyEligible": 6, "scopedEligible": 2, "excluded": {
         "missing_tenant": 2, "tenant_mismatch": 1, "unassigned_organization": 1,
     }},
-    "notifications": {"legacyEligible": 11, "scopedEligible": 1, "legacyUnread": 9, "scopedUnread": 0, "excluded": {
-        "missing_tenant": 4, "owner_mismatch": 2, "parent_tenant_mismatch": 1,
+    "notifications": {"legacyEligible": 9, "scopedEligible": 1, "legacyUnread": 7, "scopedUnread": 0, "excluded": {
+        "missing_tenant": 4, "parent_tenant_mismatch": 1,
         "tenant_mismatch": 1, "missing_parent_tenant": 1, "unassigned_organization": 1,
     }},
 }, observation
-print("Built CLI scope observation: eligible/unread differences, exact owner and tenant, independent of evidence")
+assert baseline["schedule"]["notifications"]["parentIssues"] == {"owner_mismatch": 2, "deleted_schedule": 1, "missing_schedule": 1}, baseline
+print("Built CLI scope observation: same-owner inbox baseline, independent of evidence; historical mismatch still reported")
 PY
 printf '%s\n' "$rehearsal" | python3 -c '
 import json, sys
@@ -503,7 +504,7 @@ print("Built CLI backfill-schedule: mixed candidates filled; mismatched and unve
 o = s["scopeObservation"]
 assert o["schedules"]["legacyEligible"] == 6 and o["schedules"]["scopedEligible"] == 3, o
 n = o["notifications"]
-assert (n["legacyEligible"], n["scopedEligible"], n["legacyUnread"], n["scopedUnread"]) == (11, 5, 9, 3), o
+assert (n["legacyEligible"], n["scopedEligible"], n["legacyUnread"], n["scopedUnread"]) == (9, 5, 7, 3), o
 print("Built CLI scope observation: stored assignments raise scoped counts, not legacy counts")'
 
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \

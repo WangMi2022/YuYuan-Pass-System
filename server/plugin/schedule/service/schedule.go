@@ -216,6 +216,18 @@ func (s *workScheduleService) ImportLegacy(ctx context.Context, userID uint, pay
 	return created, err
 }
 
+// ownedScheduleNotifications is the inbox scope for both reads and updates.
+// Old or inconsistent rows are not actionable unless their exact parent still
+// belongs to the recipient. EXISTS also works in an ordinary UPDATE WHERE.
+func ownedScheduleNotifications(db *gorm.DB, userID uint) *gorm.DB {
+	return db.Model(&model.WorkScheduleNotification{}).
+		Where("work_schedule_notifications.user_id = ?", userID).
+		Where(`EXISTS (SELECT 1 FROM work_schedules schedule_parent
+			WHERE schedule_parent.id = work_schedule_notifications.schedule_id
+			  AND schedule_parent.user_id = work_schedule_notifications.user_id
+			  AND schedule_parent.deleted_at IS NULL)`)
+}
+
 func (s *workScheduleService) Notifications(ctx context.Context, userID uint, limit int) (scheduleResponse.NotificationResult, error) {
 	result := scheduleResponse.NotificationResult{List: make([]scheduleResponse.NotificationItem, 0)}
 	if userID == 0 {
@@ -225,16 +237,19 @@ func (s *workScheduleService) Notifications(ctx context.Context, userID uint, li
 		limit = 12
 	}
 
-	db := global.MAA_DB.WithContext(ctx).
-		Model(&model.WorkScheduleNotification{}).
-		Joins("JOIN work_schedules ON work_schedules.id = work_schedule_notifications.schedule_id AND work_schedules.deleted_at IS NULL").
-		Where("work_schedule_notifications.user_id = ?", userID)
-	if err := db.Where("read_at IS NULL").Count(&result.UnreadCount).Error; err != nil {
+	// Keep the current unread-only inbox. Count and listing fork the same
+	// predicate so ordering and the page limit never affect the unread total.
+	unread := ownedScheduleNotifications(global.MAA_DB.WithContext(ctx), userID).
+		Where("work_schedule_notifications.read_at IS NULL").Session(&gorm.Session{})
+	if err := unread.Count(&result.UnreadCount).Error; err != nil {
 		return result, err
 	}
 
 	var notifications []model.WorkScheduleNotification
-	if err := db.Order("occurrence_at DESC, id DESC").Limit(limit).Find(&notifications).Error; err != nil {
+	// A stable projection keeps cached plans and legacy column grants valid after expansion.
+	if err := unread.Select("id", "schedule_id", "occurrence_at", "title", "content", "read_at").
+		Order("work_schedule_notifications.occurrence_at DESC, work_schedule_notifications.id DESC").
+		Limit(limit).Find(&notifications).Error; err != nil {
 		return result, err
 	}
 	result.List = make([]scheduleResponse.NotificationItem, 0, len(notifications))
@@ -256,16 +271,16 @@ func (s *workScheduleService) MarkNotificationRead(ctx context.Context, userID, 
 		return errors.New("提醒参数不正确")
 	}
 	now := time.Now()
-	result := global.MAA_DB.WithContext(ctx).Model(&model.WorkScheduleNotification{}).
-		Where("id = ? AND user_id = ? AND read_at IS NULL", id, userID).
-		Update("read_at", now)
+	target := ownedScheduleNotifications(global.MAA_DB.WithContext(ctx), userID).
+		Where("work_schedule_notifications.id = ?", id).Session(&gorm.Session{})
+	result := target.Where("work_schedule_notifications.read_at IS NULL").Update("read_at", now)
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
+		// Repeated marks succeed only for an already-read reminder in scope.
 		var count int64
-		if err := global.MAA_DB.WithContext(ctx).Model(&model.WorkScheduleNotification{}).
-			Where("id = ? AND user_id = ?", id, userID).Count(&count).Error; err != nil {
+		if err := target.Where("work_schedule_notifications.read_at IS NOT NULL").Count(&count).Error; err != nil {
 			return err
 		}
 		if count == 0 {
@@ -279,10 +294,9 @@ func (s *workScheduleService) MarkAllNotificationsRead(ctx context.Context, user
 	if userID == 0 {
 		return errors.New("用户未登录")
 	}
-	now := time.Now()
-	return global.MAA_DB.WithContext(ctx).Model(&model.WorkScheduleNotification{}).
-		Where("user_id = ? AND read_at IS NULL", userID).
-		Update("read_at", now).Error
+	return ownedScheduleNotifications(global.MAA_DB.WithContext(ctx), userID).
+		Where("work_schedule_notifications.read_at IS NULL").
+		Update("read_at", time.Now()).Error
 }
 
 // ScanDueNotifications records due occurrences from the start of the current
