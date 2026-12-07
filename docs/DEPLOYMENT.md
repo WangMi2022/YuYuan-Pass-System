@@ -367,6 +367,18 @@ docker logs --since=30m mit-assets-admin-web
 
 该命令只删除应用容器和 Compose 网络，不删除外部 PostgreSQL、Redis 和对象存储数据。
 
+### 10.5 公告与已读记录只读预检
+
+在实际后端容器内执行以下独立命令，配置路径与运行进程一致：
+
+```bash
+/app/server data-scope plan --config /app/config.yaml --module announcement
+```
+
+它只输出聚合计数，使用同一 PostgreSQL 只读快照检查当前发布者、阅读者账号关系及已读记录的父公告关联；不读取公告正文或附件，不启动业务服务、自动迁移或定时任务。命令仍要求当前 schema 具备公共组织预检的基础账号与角色字段，缺失时整体失败。在此前置满足时，`announcement.schema` 为 `available` 才返回公告和已读计数；`absent/partial` 省略计数，权限或 RLS 错误则失败且不输出局部 JSON。
+
+发布者与阅读者不同是正常关系。公告更新会改写发布者字段，因此当前账号检查通过不能用作历史租户/部门归属证据，报告也不产生回填候选。该命令不增加或启用隔离开关；结构扩展和历史治理仍须另行批准。字段口径、守恒关系及参数限制见[公告关系预检规格](TENANT-DEPARTMENT-DATA-ISOLATION.md#公告与已读记录当前关系预检只读)。
+
 ## 11. 版本更新
 
 ### 11.1 更新前

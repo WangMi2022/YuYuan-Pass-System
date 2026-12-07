@@ -25,7 +25,7 @@ var (
 )
 
 const usage = `用法：
-  server data-scope [plan] --config <配置路径> [--module schedule [--schedule-evidence <CSV>] [--observe-schedule-scope] | --module smart-draft [--smart-draft-evidence <CSV>]]
+  server data-scope [plan] --config <配置路径> [--module schedule [--schedule-evidence <CSV>] [--observe-schedule-scope] | --module smart-draft [--smart-draft-evidence <CSV>] | --module announcement]
   server data-scope bootstrap --config <配置路径> --expect-db <数据库名> --confirm-bootstrap
   server data-scope expand-schedule --config <配置路径> --expect-db <数据库名> --confirm-schedule-expand
   server data-scope expand-smart-draft --config <配置路径> --expect-db <数据库名> --expect-schema <schema> --confirm-smart-draft-expand
@@ -34,6 +34,7 @@ const usage = `用法：
 
 plan：只读统计 PostgreSQL 组织归属情况（默认）。
   --module schedule 追加个人日程及提醒的归属预检。
+  --module announcement 追加公告发布者、阅读者与父公告当前关系预检，不证明历史归属。
   --module smart-draft 追加智能草稿当前所有者关系及历史证据回填预演，不证明历史租户。
   --observe-schedule-scope 额外统计拟议租户范围的过滤差异，不改变访问权限。
 bootstrap：初始化单组织旧库的默认租户、根部门和账号归属，不改变读取权限。
@@ -79,8 +80,9 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	flags.Visit(func(arg *flag.Flag) { seen[arg.Name] = true })
 	schedulePlan := mode == "plan" && *module == "schedule"
 	smartDraftPlan := mode == "plan" && *module == "smart-draft"
-	if seen["module"] && !schedulePlan && !smartDraftPlan {
-		return errors.New("--module schedule 或 --module smart-draft 仅适用于只读 plan")
+	announcementPlan := mode == "plan" && *module == "announcement"
+	if seen["module"] && !schedulePlan && !smartDraftPlan && !announcementPlan {
+		return errors.New("--module schedule、--module smart-draft 或 --module announcement 仅适用于只读 plan")
 	}
 	if seen["smart-draft-evidence"] && !smartDraftPlan && mode != "backfill-smart-draft" {
 		return errors.New("--smart-draft-evidence 仅适用于 plan --module smart-draft 或 backfill-smart-draft")
@@ -196,7 +198,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	case "backfill-smart-draft":
 		result, err = backfillSmartDraft(ctx, db, *expected, *expectedSchema, *batchSize, draftEvidence)
 	case "plan":
-		options := planOptions{smartDraft: smartDraftPlan, smartDraftEvidence: draftEvidence}
+		options := planOptions{smartDraft: smartDraftPlan, smartDraftEvidence: draftEvidence, announcement: announcementPlan}
 		if schedulePlan {
 			options.schedule = &schedulePlanOptions{evidence: evidence, observeScope: *observeScheduleScope}
 		}

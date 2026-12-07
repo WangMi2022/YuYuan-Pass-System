@@ -55,6 +55,7 @@ type Report struct {
 	Blockers     []string            `json:"blockers"`
 	Schedule     *ScheduleReport     `json:"schedule,omitempty"`
 	SmartDraft   *SmartDraftReport   `json:"smartDraft,omitempty"`
+	Announcement *AnnouncementReport `json:"announcement,omitempty"`
 }
 
 type BootstrapResult struct {
@@ -78,6 +79,7 @@ type planOptions struct {
 	schedule           *schedulePlanOptions
 	smartDraft         bool
 	smartDraftEvidence smartDraftEvidence
+	announcement       bool
 }
 
 func inspectPlan(ctx context.Context, db *sql.DB, options planOptions) (Report, error) {
@@ -91,7 +93,7 @@ func inspectPlan(ctx context.Context, db *sql.DB, options planOptions) (Report, 
 		return Report{}, err
 	}
 	shape := businessPlanShape{organizationComplete: true}
-	if options.schedule != nil || options.smartDraft {
+	if options.schedule != nil || options.smartDraft || options.announcement {
 		if options.schedule != nil {
 			if err := options.schedule.evidence.validateTarget(database, schema); err != nil {
 				return Report{}, err
@@ -107,6 +109,8 @@ func inspectPlan(ctx context.Context, db *sql.DB, options planOptions) (Report, 
 				return Report{}, err
 			}
 			shape, err = inspectSmartDraftShape(ctx, tx, schema)
+		} else if options.announcement {
+			shape, err = inspectAnnouncementShape(ctx, tx, schema)
 		} else {
 			shape, err = inspectScheduleShape(ctx, tx, schema)
 		}
@@ -135,6 +139,12 @@ func inspectPlan(ctx context.Context, db *sql.DB, options planOptions) (Report, 
 			if err != nil {
 				return Report{}, err
 			}
+		}
+	}
+	if options.announcement {
+		report.Announcement, err = inspectAnnouncement(ctx, tx, shape.state, organizationReady)
+		if err != nil {
+			return Report{}, err
 		}
 	}
 	return report, tx.Commit()

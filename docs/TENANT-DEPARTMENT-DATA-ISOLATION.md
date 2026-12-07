@@ -249,6 +249,22 @@ PostgreSQL RLS 作为第二阶段防御：只有在应用过滤、迁移、连�
 - 初始化前重新核对现状。写事务显式使用 `READ COMMITTED`，不继承会话默认的可重复读或可串行化快照；账号/角色锁等待期间已提交的账号会纳入锁后检查、分配及最终报告，已有组织也在取得组织表锁后重新检查。多个租户、来源不明的半迁移结构、矛盾的主部门关系会拒绝执行；已有多部门或角色范围时，不会自动填补存在歧义的空归属。可重复运行，DDL 和写入同事务回滚，锁等待有上限。
 - 上述步骤不迁移业务记录，不删除旧字段和索引。日历事件及其提醒可先按现有用户与父日程做归属预检；资产、文档等缺少可验证所有者的存量记录需列为待治理，不按名称或角色关系猜测。
 
+#### 公告与已读记录当前关系预检（只读）
+
+```bash
+/app/server data-scope plan --config /app/config.yaml --module announcement
+```
+
+在同一个 PostgreSQL `REPEATABLE READ READ ONLY` 事务中追加 `announcement` 聚合报告；绑定当前单个 schema，将 `pg_temp` 后置，设置 `row_security=off`，成功提交后才输出 JSON。它不启动 HTTP、定时任务或 AutoMigrate，不执行 DDL、业务写入、历史回填或权限变更，也不增加隔离开关。默认 `plan`、日程和智能草稿 module 不扫描公告；公告 module 不扫描日程或草稿。
+
+- 命令保留公共组织预检的基础身份前置：当前 schema 必须具备 `sys_users.id/deleted_at` 和 `sys_authorities.authority_id/deleted_at`。缺少这些表或字段时，整个命令失败且不输出 JSON，不用零计数替代缺失的组织报告。
+- 在基础身份前置满足时，`announcement.schema` 为 `available` 才包含 `announcements` 与 `reads`。两张业务表均不存在时为 `absent`；缺少任一业务表、业务必需列、账号 `enable` 列、公告/已读/账号的单列 `id` 主键，或使用视图、普通继承等不安全结构时为 `partial`。`absent/partial` 均省略两组计数，不能用另一 search_path 项或临时同名表补齐。`available` 只表示最小统计结构可用，不证明公告完整业务结构、历史归属或隔离已就绪。
+- 公告计数为 `{total, softDeleted, currentPublisherValid, publisherIssues}`。`total` 包含软删行，软删行不进入账号问题分类；未软删行按无效用户 ID、缺失账号、账号软删、账号未启用、当前组织问题的顺序互斥分类。正常账号在组织未准备或残缺时计入 `organization_unverified`；结构完整后的组织问题沿用日程预检分类。没有当前账号/组织问题的记录计入 `currentPublisherValid`，满足 `total - softDeleted = currentPublisherValid + sum(publisherIssues)`。
+- 已读计数为 `{total, softDeleted, currentReaderValid, readerIssues, parentValid, parentIssues}`。阅读者账号维度与公告账号分类相同；父公告维度独立区分 `invalid_announcement_id`、`missing_announcement`、`deleted_announcement`，其余计入 `parentValid`。软删已读记录不进入这两个维度；分别满足 `total - softDeleted = currentReaderValid + sum(readerIssues) = parentValid + sum(parentIssues)`。阅读者与发布者不同是正常情况，不产生 `owner_mismatch`；父公告发布者异常也不改变其是否存在的判断。
+- 只读取 `gva_announcements_info.id/user_id/deleted_at`、`gva_announcement_reads.id/user_id/announcement_id/deleted_at` 和账号/当前组织所需字段；不读取标题、正文、附件、发布状态、已读时间或草稿载荷，不输出记录 ID 或账号内容。不按 `published` 推断受众或可见范围。最小列级 SELECT 权限可用于统计；RLS、权限、查询或提交失败时无局部 JSON，错误沿用脱敏 SQLSTATE。
+- `currentPublisherValid/currentReaderValid` 仅表示当前账号与组织关系有效。公告更新会把 `user_id` 替换为当前编辑者，该字段不能证明原创建者或历史租户/部门；阅读者关系也不证明公告来源归属。报告不返回 `tenantSchema`、历史回填候选或 enforce-ready 结论，不因额外归属列存在而改变口径。公告所属部门与发布受众须分别建立契约，后续来源读取、生成、复用、刷新及全量公告访问路径仍待治理。
+- `--module announcement` 仅适用于只读 `plan`。写入确认、目标库/schema、批次和其他 module 的证据/范围观察参数均不能混用，显式 `false` 或空值也按已提供参数处理，并在读取配置前拒绝。
+
 #### 智能草稿当前所有者预检与历史归属治理
 
 ```bash

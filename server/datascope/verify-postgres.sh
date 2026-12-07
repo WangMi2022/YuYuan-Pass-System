@@ -57,6 +57,10 @@ CREATE TABLE sys_authorities (authority_id bigint PRIMARY KEY, deleted_at timest
 CREATE TABLE work_schedules (id bigint PRIMARY KEY, user_id bigint, deleted_at timestamptz, title text);
 CREATE TABLE work_schedule_notifications (id bigint PRIMARY KEY, schedule_id bigint, user_id bigint, deleted_at timestamptz, content text);
 CREATE TABLE smart_drafts (id bigint PRIMARY KEY, user_id bigint, deleted_at timestamptz, payload text DEFAULT 'synthetic private draft payload', source_id bigint DEFAULT 7654321);
+CREATE TABLE gva_announcements_info (id bigint PRIMARY KEY, user_id bigint, deleted_at timestamptz, title text DEFAULT 'synthetic private announcement title', content text DEFAULT 'synthetic private announcement content', attachments text DEFAULT 'synthetic private attachment');
+CREATE TABLE gva_announcement_reads (id bigint PRIMARY KEY, user_id bigint, announcement_id bigint, deleted_at timestamptz);
+INSERT INTO gva_announcements_info (id,user_id,deleted_at) VALUES (30,999,NULL),(31,1,CURRENT_TIMESTAMP),(32,1,NULL),(33,0,NULL);
+INSERT INTO gva_announcement_reads VALUES (40,1,30,NULL),(41,1,31,NULL),(42,1,999,NULL),(43,1,NULL,NULL),(44,1,32,NULL),(45,999,32,NULL),(46,0,32,CURRENT_TIMESTAMP);
 INSERT INTO smart_drafts (id,user_id,deleted_at) VALUES (10,1,NULL),(11,404,NULL),(12,0,CURRENT_TIMESTAMP);
 INSERT INTO sys_users (id) VALUES (1);
 INSERT INTO sys_authorities VALUES (888, NULL);
@@ -74,7 +78,18 @@ pgsql:
   config: sslmode=disable
 YAML
 plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope --config /tmp/fixture.yaml)
-printf '%s\n' "$plan" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["schema"]=="unprepared" and r["users"]["unassigned"]==1 and "schedule" not in r; print("Built CLI plan: verified")'
+printf '%s\n' "$plan" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["schema"]=="unprepared" and r["users"]["unassigned"]==1 and "schedule" not in r and "announcement" not in r; print("Built CLI plan: verified")'
+announcement_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/fixture.yaml --module announcement)
+printf '%s\n' "$announcement_plan" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+assert report["schema"] == "unprepared" and "schedule" not in report and "smartDraft" not in report
+assert report["announcement"] == {
+    "schema": "available",
+    "announcements": {"total": 4, "softDeleted": 1, "currentPublisherValid": 0, "publisherIssues": {"invalid_user_id": 1, "missing_user": 1, "organization_unverified": 1}},
+    "reads": {"total": 7, "softDeleted": 1, "currentReaderValid": 0, "readerIssues": {"missing_user": 1, "organization_unverified": 5}, "parentValid": 3, "parentIssues": {"invalid_announcement_id": 1, "missing_announcement": 1, "deleted_announcement": 1}}
+}, report
+print("Built CLI announcement plan: independent current account and parent relationships, no historical assignment inferred")'
 schedule_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/fixture.yaml --module schedule)
 printf '%s\n' "$schedule_plan" | python3 -c '
 import json, sys
@@ -133,6 +148,9 @@ GRANT USAGE ON SCHEMA public TO maa_fixture_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO maa_fixture_reader;
 REVOKE SELECT ON smart_drafts FROM maa_fixture_reader;
 GRANT SELECT (id,user_id,deleted_at) ON smart_drafts TO maa_fixture_reader;
+REVOKE SELECT ON gva_announcements_info, gva_announcement_reads FROM maa_fixture_reader;
+GRANT SELECT (id,user_id,deleted_at) ON gva_announcements_info TO maa_fixture_reader;
+GRANT SELECT (id,user_id,announcement_id,deleted_at) ON gva_announcement_reads TO maa_fixture_reader;
 ALTER ROLE maa_fixture_reader SET default_transaction_read_only = on;
 SQL
 
@@ -161,6 +179,35 @@ report = json.load(sys.stdin)
 assert "schedule" not in report, report
 assert report["smartDraft"] == {"schema":"available", "tenantSchema":"unprepared", "drafts":{"total":3,"softDeleted":1,"verified":1,"ownerIssues":{"missing_user":1}},"backfill":{"state":"blocked","blockers":["smart_draft_tenant_schema_not_expanded"]}}, report
 print("Built CLI smart draft plan: SELECT-only role, private columns excluded and current owner counts verified")'
+announcement_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module announcement)
+printf '%s\n' "$announcement_plan" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+assert report["schema"] == "ready" and "schedule" not in report and "smartDraft" not in report
+assert report["announcement"] == {
+    "schema": "available",
+    "announcements": {"total": 4, "softDeleted": 1, "currentPublisherValid": 1, "publisherIssues": {"invalid_user_id": 1, "missing_user": 1}},
+    "reads": {"total": 7, "softDeleted": 1, "currentReaderValid": 5, "readerIssues": {"missing_user": 1}, "parentValid": 3, "parentIssues": {"invalid_announcement_id": 1, "missing_announcement": 1, "deleted_announcement": 1}}
+}, report
+print("Built CLI announcement plan: least-column SELECT role excludes title, content and attachments")'
+for relation in gva_announcements_info gva_announcement_reads; do
+  docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+    -c "ALTER TABLE $relation ENABLE ROW LEVEL SECURITY"
+  if announcement_filtered=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module announcement 2>"$scratch/announcement-rls.err"); then
+    printf 'A policy-filtered announcement report must fail\n' >&2
+    exit 1
+  fi
+  test -z "$announcement_filtered"
+  python3 - "$scratch/announcement-rls.err" <<'PY'
+from pathlib import Path
+import sys
+error = Path(sys.argv[1]).read_text()
+assert 'SQLSTATE 42501' in error and 'gva_announcement' not in error and 'synthetic private' not in error, error
+print('Built CLI announcement plan: RLS denial is sanitized and no partial JSON escapes')
+PY
+  docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+    -c "ALTER TABLE $relation DISABLE ROW LEVEL SECURITY"
+done
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
   -c 'ALTER TABLE smart_drafts ENABLE ROW LEVEL SECURITY'
 if draft_filtered=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module smart-draft 2>"$scratch/draft-rls.err"); then
