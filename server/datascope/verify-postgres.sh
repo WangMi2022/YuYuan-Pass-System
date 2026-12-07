@@ -229,6 +229,69 @@ draft_nulls=$(docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_dat
 test "$draft_nulls" = '2:0'
 printf 'Built CLI smart draft rehearsal: all historical tenants remain NULL\n'
 
+# Exercise the built entry point after the read-only rehearsal. Only this
+# disposable schema is writable; payload/dedup fingerprints are independent of
+# the command result so a count-only implementation cannot satisfy this gate.
+docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO smart_draft_expand_cli.smart_drafts (id,user_id,dedup_key,payload) VALUES
+  (12,1,'second-batch','synthetic second draft'),
+  (13,1,'no-history','synthetic missing history'),
+  (14,1,'wrong-history','synthetic mismatched history');
+SQL
+docker exec -i "$fixture" sh -ec 'umask 077; dd status=none of=/tmp/draft-evidence.csv' <<'CSV'
+database,schema,draft_id,user_id,tenant_id
+maa_datascope_test,smart_draft_expand_cli,10,1,1
+maa_datascope_test,smart_draft_expand_cli,11,1,1
+maa_datascope_test,smart_draft_expand_cli,12,1,1
+maa_datascope_test,smart_draft_expand_cli,14,999,1
+CSV
+draft_fixture_sql() {
+  docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 "$@"
+}
+backfill_draft() {
+  local size=$1
+  shift
+  docker exec "$fixture" /maa-verify/maa-server data-scope backfill-smart-draft --config /tmp/draft-expand.yaml \
+    --expect-db maa_datascope_test --expect-schema smart_draft_expand_cli --batch-size "$size" \
+    --smart-draft-evidence /tmp/draft-evidence.csv --confirm-smart-draft-backfill "$@"
+}
+assert_draft_batch() {
+  python3 -c 'import json,sys; size,updated=map(int,sys.argv[1:]); r=json.load(sys.stdin); assert r=={"schemaName":"smart_draft_expand_cli","batchSize":size,"draftsUpdated":updated},r' "$@"
+}
+expect_draft_error() {
+  local reason=$1 report
+  shift
+  if report=$(backfill_draft "$@" 2>"$scratch/draft-backfill.err"); then
+    printf 'An unsafe smart draft backfill was accepted\n' >&2
+    exit 1
+  fi
+  test -z "$report"
+  python3 -c 'from pathlib import Path; import sys; error=Path(sys.argv[1]).read_text(); assert sys.argv[2] in error,error; assert "synthetic" not in error and "smart_drafts" not in error,error' "$scratch/draft-backfill.err" "$reason"
+}
+draft_fingerprint=$(draft_fixture_sql -Atqc "SELECT jsonb_agg(to_jsonb(d)-'tenant_id' ORDER BY id)::text FROM smart_draft_expand_cli.smart_drafts d")
+expect_draft_error '连接的数据库与 --expect-db 不一致' 1 --expect-db wrong_fixture
+expect_draft_error '连接的 schema 与 --expect-schema 不一致' 1 --expect-schema wrong_fixture
+expect_draft_error '--smart-draft-evidence' 1 --smart-draft-evidence=
+# A non-tenant CHECK left unvalidated accepts the legacy fixture, then fails
+# during UPDATE. The command must roll back every row in the selected batch.
+draft_fixture_sql -c 'ALTER TABLE smart_draft_expand_cli.smart_drafts ADD CONSTRAINT fixture_reject_draft_update CHECK (id <> 12) NOT VALID'
+expect_draft_error 'SQLSTATE 23514' 500
+test "$(draft_fixture_sql -Atqc 'SELECT count(tenant_id) FROM smart_draft_expand_cli.smart_drafts')" = 0
+draft_fixture_sql -c 'ALTER TABLE smart_draft_expand_cli.smart_drafts DROP CONSTRAINT fixture_reject_draft_update'
+backfill_draft 1 | assert_draft_batch 1 1
+draft_tenants=$(draft_fixture_sql -Atqc "SELECT string_agg(id::text||'='||COALESCE(tenant_id::text,'NULL'),',' ORDER BY id) FROM smart_draft_expand_cli.smart_drafts")
+test "$draft_tenants" = '10=1,11=NULL,12=NULL,13=NULL,14=NULL'
+backfill_draft 500 | assert_draft_batch 500 1
+backfill_draft 500 | assert_draft_batch 500 0
+draft_after_fingerprint=$(draft_fixture_sql -Atqc "SELECT jsonb_agg(to_jsonb(d)-'tenant_id' ORDER BY id)::text FROM smart_draft_expand_cli.smart_drafts d")
+test "$draft_after_fingerprint" = "$draft_fingerprint"
+docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/draft-expand.yaml --module smart-draft --smart-draft-evidence /tmp/draft-evidence.csv | python3 -c '
+import json,sys
+r=json.load(sys.stdin)["smartDraft"]
+assert r["backfill"]=={"state":"available","blockers":[],"drafts":{"candidates":0,"alreadyAssigned":2,"blocked":{"historical_evidence_missing":1,"historical_evidence_mismatch":1}}},r
+assert r["drafts"]=={"total":5,"softDeleted":1,"verified":4,"ownerIssues":{}},r
+print("Built CLI backfill-smart-draft: exact target, atomic constraint rollback, single batch cap, evidence isolation, unchanged private columns and repeat no-op verified")'
+
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
   -c 'ALTER TABLE work_schedules DROP CONSTRAINT work_schedules_pkey'
 missing_key=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module schedule)

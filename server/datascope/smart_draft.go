@@ -59,48 +59,12 @@ func inspectSmartDraft(ctx context.Context, tx *sql.Tx, state string, organizati
 	}
 	report.Backfill = backfill
 	canRehearse := len(backfill.Blockers) == 0
-	tenant := "NULL::bigint"
 	if canRehearse {
 		backfill.State = "available"
 		backfill.Drafts = &SmartDraftBackfillCounts{Blocked: make(map[string]int64)}
-		tenant = "d.tenant_id"
 	}
-	organization := unverifiedOrganization
-	if organizationReady {
-		organization = verifiedOrganization
-	}
-	// All interpolated fragments are fixed SQL. Tenant values are read only
-	// after the complete expansion contract is established; private columns are
-	// never accessed, including for history or cross-business inference.
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`WITH historical_evidence AS (
-		SELECT * FROM pg_catalog.jsonb_to_recordset($2::jsonb) AS e(draft_id bigint, user_id bigint, tenant_id bigint)
-	), owner_organization AS (%s), owners AS (
-		SELECT u.id, o.tenant_id AS expected_tenant_id, CASE
-			WHEN u.deleted_at IS NOT NULL THEN 'deleted_user'
-			WHEN u.enable IS DISTINCT FROM 1 THEN 'inactive_user'
-			ELSE COALESCE(o.issue, 'organization_unverified')
-		END AS issue
-		FROM sys_users u LEFT JOIN owner_organization o ON o.id = u.id
-	), business_rows AS (
-		SELECT d.id, d.user_id AS owner_user_id, d.deleted_at IS NOT NULL AS deleted, %s AS tenant_id, o.expected_tenant_id, CASE
-			WHEN COALESCE(d.user_id, 0) <= 0 THEN 'invalid_user_id'
-			WHEN o.id IS NULL THEN 'missing_user'
-			ELSE o.issue
-		END AS owner_issue
-		FROM smart_drafts d LEFT JOIN owners o ON o.id = d.user_id
-	), classified AS (
-		SELECT deleted, owner_issue, CASE
-			WHEN NOT $1 OR deleted THEN ''
-			WHEN owner_issue <> '' THEN owner_issue
-			WHEN b.tenant_id IS NOT NULL AND b.tenant_id IS DISTINCT FROM b.expected_tenant_id THEN 'tenant_mismatch'
-			WHEN b.tenant_id IS NOT NULL THEN 'already_assigned'
-			WHEN e.draft_id IS NULL THEN 'historical_evidence_missing'
-			WHEN e.user_id IS DISTINCT FROM b.owner_user_id OR e.tenant_id IS DISTINCT FROM b.expected_tenant_id THEN 'historical_evidence_mismatch'
-			ELSE 'candidate'
-		END AS backfill
-		FROM business_rows b LEFT JOIN historical_evidence e ON e.draft_id = b.id
-	)
-	SELECT deleted, owner_issue, backfill, count(*) FROM classified GROUP BY deleted, owner_issue, backfill`, organization, tenant), canRehearse, evidence.argument())
+	rows, err := tx.QueryContext(ctx, smartDraftRowsSQL(organizationReady, canRehearse)+`
+		SELECT deleted, owner_issue, backfill, count(*) FROM classified GROUP BY deleted, owner_issue, backfill`, canRehearse, evidence.argument())
 	if err != nil {
 		return nil, err
 	}
@@ -138,4 +102,45 @@ func inspectSmartDraft(ctx context.Context, tx *sql.Tx, state string, organizati
 	}
 	report.Drafts = counts
 	return report, nil
+}
+
+// smartDraftRowsSQL is shared by the rehearsal and locked writer. All SQL
+// fragments are fixed; historical evidence remains the only candidate source.
+func smartDraftRowsSQL(organizationReady, withTenant bool) string {
+	organization := unverifiedOrganization
+	if organizationReady {
+		organization = verifiedOrganization
+	}
+	tenant := "NULL::bigint"
+	if withTenant {
+		tenant = "d.tenant_id"
+	}
+	return fmt.Sprintf(`WITH historical_evidence AS (
+		SELECT * FROM pg_catalog.jsonb_to_recordset($2::jsonb) AS e(draft_id bigint, user_id bigint, tenant_id bigint)
+	), owner_organization AS (%s), owners AS (
+		SELECT u.id, o.tenant_id AS expected_tenant_id, CASE
+			WHEN u.deleted_at IS NOT NULL THEN 'deleted_user'
+			WHEN u.enable IS DISTINCT FROM 1 THEN 'inactive_user'
+			ELSE COALESCE(o.issue, 'organization_unverified')
+		END AS issue
+		FROM sys_users u LEFT JOIN owner_organization o ON o.id = u.id
+	), business_rows AS (
+		SELECT d.id, d.user_id AS owner_user_id, d.deleted_at IS NOT NULL AS deleted, %s AS tenant_id, o.expected_tenant_id, CASE
+			WHEN COALESCE(d.user_id, 0) <= 0 THEN 'invalid_user_id'
+			WHEN o.id IS NULL THEN 'missing_user'
+			ELSE o.issue
+		END AS owner_issue
+		FROM smart_drafts d LEFT JOIN owners o ON o.id = d.user_id
+	), classified AS (
+		SELECT b.id AS record_id, b.expected_tenant_id, deleted, owner_issue, CASE
+			WHEN NOT $1 OR deleted THEN ''
+			WHEN owner_issue <> '' THEN owner_issue
+			WHEN b.tenant_id IS NOT NULL AND b.tenant_id IS DISTINCT FROM b.expected_tenant_id THEN 'tenant_mismatch'
+			WHEN b.tenant_id IS NOT NULL THEN 'already_assigned'
+			WHEN e.draft_id IS NULL THEN 'historical_evidence_missing'
+			WHEN e.user_id IS DISTINCT FROM b.owner_user_id OR e.tenant_id IS DISTINCT FROM b.expected_tenant_id THEN 'historical_evidence_mismatch'
+			ELSE 'candidate'
+		END AS backfill
+		FROM business_rows b LEFT JOIN historical_evidence e ON e.draft_id = b.id
+	)`, organization, tenant)
 }
