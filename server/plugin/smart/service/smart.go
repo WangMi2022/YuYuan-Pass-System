@@ -1206,6 +1206,10 @@ func (s *smartService) AcceptDraft(ctx context.Context, userID, authorityID uint
 }
 
 func (s *smartService) Drafts(userID uint, draftType string) ([]model.SmartDraft, error) {
+	if smartDraftTenantReadEnabled() {
+		rows, _, err := readTenantDrafts(global.MAA_DB, userID, draftType, nil, false)
+		return rows, err
+	}
 	var list []model.SmartDraft
 	db := global.MAA_DB.Select(smartDraftModelColumns).Where("user_id = ?", userID)
 	if draftType != "" {
@@ -1216,6 +1220,9 @@ func (s *smartService) Drafts(userID uint, draftType string) ([]model.SmartDraft
 }
 
 func (s *smartService) DraftPage(userID uint, draftType string, pageInfo *commonRequest.PageInfo) ([]model.SmartDraft, int64, error) {
+	if smartDraftTenantReadEnabled() {
+		return readTenantDrafts(global.MAA_DB, userID, draftType, pageInfo, true)
+	}
 	query := global.MAA_DB.Model(&model.SmartDraft{}).Where("user_id = ?", userID)
 	if draftType != "" {
 		query = query.Where("draft_type = ?", draftType)
