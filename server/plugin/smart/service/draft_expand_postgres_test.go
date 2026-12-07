@@ -80,7 +80,9 @@ func TestSmartDraftTenantExpansionPostgres(t *testing.T) {
 			t.Helper()
 			// This fixture constraint proves legacy inserts and updates keep the
 			// added ownership value NULL without observing business data via SQL.
-			if _, err := pool.ExecContext(ctx, `ALTER TABLE smart_drafts ADD COLUMN tenant_id bigint CHECK (tenant_id IS NULL)`); err != nil {
+			if _, err := pool.ExecContext(ctx, `ALTER TABLE smart_drafts ADD COLUMN tenant_id bigint CHECK (tenant_id IS NULL);
+				ALTER TABLE gva_announcements_info ADD COLUMN tenant_id bigint CHECK (tenant_id IS NULL),
+				ADD COLUMN department_id bigint CHECK (department_id IS NULL)`); err != nil {
 				t.Fatal(err)
 			}
 		}

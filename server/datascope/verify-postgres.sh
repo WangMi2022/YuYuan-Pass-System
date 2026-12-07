@@ -25,6 +25,7 @@ image=${MAA_DATASCOPE_TEST_IMAGE:-postgres:18}
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$scratch/datascope.test" ./datascope
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$scratch/schedule.test" ./plugin/schedule/service
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$scratch/smart.test" ./plugin/smart/service
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$scratch/announcement.test" ./plugin/announcement/service
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags timetzdata -trimpath -o "$scratch/maa-server" .
 )
 fixture=$(docker run --rm -d --platform linux/amd64 --network none --user postgres \
@@ -43,13 +44,14 @@ docker exec "$fixture" createdb -h 127.0.0.1 -U maa_fixture maa_datascope_test
 # /tmp is a non-executable tmpfs. Copy executables to the fixture's private
 # writable layer and run them as its non-root postgres user.
 docker exec -u 0 "$fixture" mkdir /maa-verify
-for executable in datascope.test schedule.test smart.test maa-server; do
+for executable in datascope.test schedule.test smart.test announcement.test maa-server; do
   docker exec -u 0 -i "$fixture" sh -ec 'dd status=none of="/maa-verify/$1"; chmod 755 "/maa-verify/$1"' sh "$executable" < "$scratch/$executable"
 done
 test_dsn='postgresql://maa_fixture@127.0.0.1/maa_datascope_test?sslmode=disable'
 docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/datascope.test -test.v
 docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/schedule.test -test.run '^TestScheduleTenant(DualWrite|CalendarRead|Inbox|CalendarEdit|Schema)Postgres$' -test.v
 docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/smart.test -test.run '^TestSmartDraftTenant(Expansion|Read|Write)Postgres$' -test.v
+docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/announcement.test -test.run '^TestAnnouncementModelExpansionPostgres$' -test.v
 
 docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE sys_users (id bigint PRIMARY KEY, deleted_at timestamptz, enable integer NOT NULL DEFAULT 1);

@@ -78,7 +78,7 @@ func (s *info) UpdateInfo(item model.Info) (published bool, err error) {
 		return false, err
 	}
 	var old model.Info
-	if err = global.MAA_DB.First(&old, item.ID).Error; err != nil {
+	if err = global.MAA_DB.Session(&gorm.Session{QueryFields: true}).First(&old, item.ID).Error; err != nil {
 		return false, err
 	}
 	updates := map[string]any{
@@ -101,7 +101,7 @@ func (s *info) UpdateInfo(item model.Info) (published bool, err error) {
 }
 
 func (s *info) GetInfo(ID string) (item model.Info, err error) {
-	err = global.MAA_DB.Where("id = ?", ID).First(&item).Error
+	err = global.MAA_DB.Session(&gorm.Session{QueryFields: true}).Where("id = ?", ID).First(&item).Error
 	return
 }
 
@@ -116,7 +116,7 @@ func (s *info) GetInfoInfoList(search request.InfoSearch) (list []model.Info, to
 	if err = db.Count(&total).Error; err != nil {
 		return
 	}
-	err = db.Order("COALESCE(published_at, created_at) DESC").Scopes(search.Paginate()).Find(&list).Error
+	err = db.Session(&gorm.Session{QueryFields: true}).Order("COALESCE(published_at, created_at) DESC").Scopes(search.Paginate()).Find(&list).Error
 	return list, total, err
 }
 
@@ -198,7 +198,7 @@ func (s *info) MarkRead(userID, announcementID uint) error {
 	}
 	now := time.Now()
 	read := model.Read{UserID: userID, AnnouncementID: announcementID, ReadAt: now}
-	return global.MAA_DB.Where("user_id = ? AND announcement_id = ?", userID, announcementID).
+	return global.MAA_DB.Session(&gorm.Session{QueryFields: true}).Where("user_id = ? AND announcement_id = ?", userID, announcementID).
 		FirstOrCreate(&read).Error
 }
 
