@@ -29,7 +29,9 @@ func ExpandSchedule(ctx context.Context, db *sql.DB, expectedDatabase string) (S
 	if strings.TrimSpace(expectedDatabase) == "" {
 		return ScheduleExpansionResult{}, ErrDatabaseMismatch
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	// Dependency-lock rechecks must observe commits made while waiting rather
+	// than inherit the connection's default repeatable-read catalog snapshot.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return ScheduleExpansionResult{}, err
 	}
