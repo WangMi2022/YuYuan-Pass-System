@@ -225,6 +225,21 @@ chmod 600 .env
 - 若启用日报邮件，系统 SMTP 配置完整且用户资料填写邮箱；未配置时应先只启用 `in_app`。
 - 多 Server 实例部署前将 Gateway 配额计数迁移到 Redis 或数据库原子计数；当前实现的预占边界是单实例。
 
+### 7.6 租户隔离试点开关
+
+这些独立开关仅在实际 Server 进程收到值为 `true`（忽略大小写及首尾空白）时启用。当前 Compose 不传入这些变量，`.env.example` 仅保留说明注释；往宿主 `.env` 添加变量不会自动传给容器。生产组织初始化、DDL、历史回填和开关启用须分别取得批准，本轮代码发布保持六个变量均未设置，包括不设置空值或 `false`。
+
+| 变量 | 接管范围 |
+| --- | --- |
+| `MAA_SCHEDULE_TENANT_DUAL_WRITE` | 新建/重试日程归属与后台提醒父记录继承 |
+| `MAA_SCHEDULE_TENANT_CALENDAR_READ` | 本人日历及重复日程读取 |
+| `MAA_SCHEDULE_TENANT_INBOX` | 本人通知读取与已读标记 |
+| `MAA_SCHEDULE_TENANT_CALENDAR_EDIT` | 本人日程更新/删除及关联通知清理 |
+| `MAA_SMART_DRAFT_TENANT_READ` | 本人草稿列表与分页 |
+| `MAA_SMART_DRAFT_TENANT_WRITE` | 已赋归属的本人日程草稿原子确认；来源未接入的生成/复用/刷新和资产确认直接拒绝 |
+
+各路径先核验 PostgreSQL 结构与个人归属，不自动执行迁移或历史补值。严格草稿确认在同一事务完成 `processing → 日程创建或复用 → accepted`，独立于日程双写开关；草稿与日程只会一同提交或回滚。提交返回错误时不返回暂定结果，提交结果不明时须先核验状态，不能自动重试。公告和资产来源归属尚未接入，当前正向能力不包含这些来源的授权，也不接管资产候选查询。详细前置条件、并发语义和后续治理见[租户/部门隔离实施规格](TENANT-DEPARTMENT-DATA-ISOLATION.md)。
+
 ## 8. 首次部署
 
 ### 8.1 设置脚本权限

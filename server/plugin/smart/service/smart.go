@@ -960,6 +960,9 @@ const smartDraftModelColumns = "smart_drafts.id, smart_drafts.created_at, smart_
 	"smart_drafts.payload, smart_drafts.confidence, smart_drafts.expires_at, smart_drafts.last_error"
 
 func (s *smartService) AnnouncementDraft(userID, announcementID uint) (model.SmartDraft, error) {
+	if smartDraftTenantWriteEnabled() {
+		return model.SmartDraft{}, errSmartDraftDependencyUnverified
+	}
 	if userID == 0 || announcementID == 0 {
 		return model.SmartDraft{}, errors.New("公告或用户参数不正确")
 	}
@@ -1042,6 +1045,9 @@ func inferOperationType(text string) string {
 }
 
 func (s *smartService) OperationDraft(userID, authorityID uint, input OperationDraftInput) (model.SmartDraft, error) {
+	if smartDraftTenantWriteEnabled() {
+		return model.SmartDraft{}, errSmartDraftDependencyUnverified
+	}
 	if userID == 0 {
 		return model.SmartDraft{}, errors.New("用户未登录")
 	}
@@ -1142,6 +1148,13 @@ func scheduleDraftNote(payload common.JSONMap) string {
 }
 
 func (s *smartService) AcceptDraft(ctx context.Context, userID, authorityID uint, userName string, draftID uint) (any, error) {
+	if smartDraftTenantWriteEnabled() {
+		result, err := acceptTenantScheduleDraft(ctx, global.MAA_DB, userID, authorityID, draftID)
+		if err != nil {
+			return nil, &smartDraftWriteError{cause: err}
+		}
+		return result, nil
+	}
 	var draft model.SmartDraft
 	if err := global.MAA_DB.Select(smartDraftModelColumns).Where("id = ? AND user_id = ? AND status = ?", draftID, userID, model.DraftStatusDraft).First(&draft).Error; err != nil {
 		return nil, err

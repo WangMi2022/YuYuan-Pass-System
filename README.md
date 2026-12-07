@@ -352,6 +352,7 @@ git diff --check
 - 风险扫描按批次提交，业务指纹保证幂等，失败任务可续扫，风险处置写入独立日志。
 - 原始图片、头像、发票和文档保存在 S3 兼容对象存储，数据库保存业务元数据；私有对象通过后端代理访问。
 - 多租户 / 部门数据隔离以 Tenant 为最高边界，Department 树和角色 Data Scope 负责业务行范围；Casbin 负责 API / 菜单权限。
+- 隔离试点开关默认关闭，当前生产 Compose 不传入。`MAA_SMART_DRAFT_TENANT_WRITE` 严格分支仅支持已赋归属的本人日程草稿原子确认；公告提取、旧草稿复用/刷新和资产操作确认须等待来源归属接入。各开关、前置条件和启用审批见[部署运维手册](docs/DEPLOYMENT.md#76-租户隔离试点开关)与[隔离实施规格](docs/TENANT-DEPARTMENT-DATA-ISOLATION.md)。
 
 ---
 
