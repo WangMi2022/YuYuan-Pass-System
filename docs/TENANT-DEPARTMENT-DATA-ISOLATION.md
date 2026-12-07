@@ -241,8 +241,24 @@ PostgreSQL RLS 作为第二阶段防御：只有在应用过滤、迁移、连�
 - `smartDraft.schema` 为 `available` 时返回 `drafts: {total, softDeleted, verified, ownerIssues}`。草稿表不存在为 `absent`；必需列、草稿或用户的单列 `id` 主键缺失，或 relation 为视图、使用普通继承时为 `partial`，均省略计数。宣称 `available` 的范围仅为当前所有者统计所需结构，不代表完整业务结构或租户隔离已就绪。
 - `total` 包含软删行，`softDeleted` 单独统计；其余活跃行互斥归类，满足 `total - softDeleted = verified + sum(ownerIssues)`。不按草稿状态、类型、到期时间筛选。`ownerIssues` 与日程预检采用相同优先级：无效用户 ID、用户不存在、用户软删、账号未启用，其后核对当前组织；组织未准备或残缺时正常账号记为 `organization_unverified`，其余组织原因沿用日程预检的分类。
 - 仅查询 `smart_drafts.id/user_id/deleted_at`、必要的账号和当前组织字段，不读取 payload、来源、公告、资产、日程、幂等键或错误正文，不输出记录 ID、账号信息和内容。缺少 SELECT 权限或受 RLS 隐藏数据时命令失败，不输出被筛选的零计数或局部报告。
-- `verified` 只证明账号**当前**启用且当前租户、主部门、主成员关系有效且唯一；不证明草稿的历史租户。现有草稿没有租户快照，`source_id` 在公告日程草稿中指公告，业务草稿可为零，不能从它或 payload 推断历史归属。即使库中额外出现 tenant 列，本预检也不解释它，不生成回填候选或 enforce readiness。
+- `verified` 只证明账号**当前**启用且当前租户、主部门、主成员关系有效且唯一；不证明草稿的历史租户。现有草稿没有租户快照，`source_id` 在公告日程草稿中指公告，业务草稿可为零，不能从它或 payload 推断历史归属。`smartDraft.tenantSchema` 仅由目录元数据区分 `unprepared/expanded/partial`，不读取行内租户值；额外出现但未满足完整扩展契约的 tenant 列记为 `partial`。不生成回填候选或 enforce readiness。
 - 草稿后续仍需独立的结构扩展、历史证据、创建/复用/刷新/确认全路径与跨业务关联契约；现有日程双写不能代替草稿归属核验。个人草稿的目标范围始终为本人及当前租户，角色 `888/all` 不扩大个人权限。生产结构、归属和隔离开关的变更仍须另行批准。
+
+##### 草稿可空租户结构扩展（待显式批准后执行）
+
+```bash
+/app/server data-scope expand-smart-draft --config /app/config.yaml \
+  --expect-db "$expected_database" --expect-schema "$expected_schema" \
+  --confirm-smart-draft-expand
+```
+
+生产仍仅执行只读预检；部署命令能力不会执行上述 DDL，也不会启用草稿租户双写或过滤。此写命令必须同时匹配当前数据库和 schema，并使用独立确认参数；其他写命令的确认参数不能代替或混用，显式 `false` 也受参数组合检查。
+
+- 只新增无默认值的可空 bigint `smart_drafts.tenant_id`、`fk_smart_drafts_tenant_user` 复合外键 `(tenant_id, user_id) → sys_users(tenant_id, id)` 及完整普通 btree 索引 `idx_smart_drafts_tenant_user_id (tenant_id, user_id, id)`。外键使用 `MATCH SIMPLE`、`ON DELETE RESTRICT`、`ON UPDATE NO ACTION`，已验证、不可延迟且 RI 触发器有效。已有记录、软删、用户、payload、全局 dedup 键与旧索引保持原值；NULL 租户的旧写入仍可用，不从当前组织补历史归属。
+- 扩展要求组织结构完整、草稿与用户关联键可安全使用，`user_id` 为非空 bigint；普通继承、已启用的未知写触发器或规则等不适合自动扩展的结构会拒绝。部分租户列、占名或错误的索引、错误外键及约束不自动修补或接管。租户列默认值、identity/generated、非空或自定义 CHECK，以及延迟/未验证/禁用 RI 的外键均不满足 `expanded`；分区后代也须满足契约。草稿树上额外依赖租户的外键、唯一/排除约束和索引，以及依赖租户或无法证明与租户独立的表达式/谓词索引均记为 `partial`，避免破坏旧 NULL 写入；额外普通非唯一租户查询索引和与租户无关的旧 dedup 索引可保留。
+- 命令要求 origin 会话，显式使用 `READ COMMITTED` 写事务，绑定单 schema、设置锁等待上限及 `row_security=off`，取得共享迁移互斥锁，再按组织元数据、用户、草稿的依赖顺序锁表；取得锁后以新快照重新检查，不继承会话默认的可重复读旧快照。可重复执行，完整结构为 `applied:false`，但仍锁定并重验；DDL 和最终检查在同一事务中提交。失败返回错误且无局部 JSON，后续索引创建失败也回滚此前的列与外键。
+- `plan --module smart-draft` 的 `schema:available` 只保证当前所有者计数所需结构，`tenantSchema:expanded` 只保证本节扩展契约；两者都不证明历史租户、数据回填或业务隔离已完成。结构与 RLS/权限错误不回退成可启用状态。
+- 草稿读取固定为当前模型字段，保持本人条件、软删、排序及响应格式；既有 PostgreSQL 缓存连接在增加租户列后仍使用同一结果结构。普通模型 AutoMigrate 不创建该租户列，旧创建、复用、刷新与确认路径也不会自动赋租户。这是后续双写与强制过滤的前置兼容准备。
 
 #### 日程和提醒归属预检（只读）
 

@@ -9,8 +9,9 @@ import (
 // SmartDraftReport verifies current owner relationships only. Neither an
 // available schema nor a verified owner establishes historical tenant ownership.
 type SmartDraftReport struct {
-	Schema string            `json:"schema"`
-	Drafts *SmartDraftCounts `json:"drafts,omitempty"`
+	Schema       string            `json:"schema"`
+	TenantSchema string            `json:"tenantSchema,omitempty"`
+	Drafts       *SmartDraftCounts `json:"drafts,omitempty"`
 }
 
 type SmartDraftCounts struct {
@@ -29,6 +30,11 @@ func inspectSmartDraft(ctx context.Context, tx *sql.Tx, state string, organizati
 	if state != "available" {
 		return report, nil
 	}
+	tenantSchema, _, err := inspectSmartDraftTenantStructure(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	report.TenantSchema = tenantSchema
 	organization := unverifiedOrganization
 	if organizationReady {
 		organization = verifiedOrganization

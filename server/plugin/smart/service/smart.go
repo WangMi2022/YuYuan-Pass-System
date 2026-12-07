@@ -953,6 +953,12 @@ func extractSchedule(title, content string) common.JSONMap {
 	return common.JSONMap{"title": strings.TrimSpace(title), "date": date, "time": clock, "location": location, "todos": todos, "note": note, "confidence": confidence}
 }
 
+// Project the current model so additive ownership columns cannot change the
+// result shape of cached SmartDraft queries on existing PostgreSQL connections.
+const smartDraftModelColumns = "smart_drafts.id, smart_drafts.created_at, smart_drafts.updated_at, smart_drafts.deleted_at, " +
+	"smart_drafts.user_id, smart_drafts.dedup_key, smart_drafts.draft_type, smart_drafts.source_id, smart_drafts.status, " +
+	"smart_drafts.payload, smart_drafts.confidence, smart_drafts.expires_at, smart_drafts.last_error"
+
 func (s *smartService) AnnouncementDraft(userID, announcementID uint) (model.SmartDraft, error) {
 	if userID == 0 || announcementID == 0 {
 		return model.SmartDraft{}, errors.New("公告或用户参数不正确")
@@ -960,7 +966,7 @@ func (s *smartService) AnnouncementDraft(userID, announcementID uint) (model.Sma
 	now := time.Now()
 	dedupKey := fmt.Sprintf("schedule:%d:announcement:%d", userID, announcementID)
 	var existing model.SmartDraft
-	lookupErr := global.MAA_DB.Where("user_id = ? AND draft_type = ? AND source_id = ?", userID, model.DraftTypeSchedule, announcementID).Order("id DESC").First(&existing).Error
+	lookupErr := global.MAA_DB.Select(smartDraftModelColumns).Where("user_id = ? AND draft_type = ? AND source_id = ?", userID, model.DraftTypeSchedule, announcementID).Order("id DESC").First(&existing).Error
 	if lookupErr == nil {
 		if existing.Status == model.DraftStatusAccepted || existing.Status == model.DraftStatusProcessing || (existing.Status == model.DraftStatusDraft && (existing.ExpiresAt == nil || existing.ExpiresAt.After(now))) {
 			return existing, nil
@@ -993,7 +999,7 @@ func (s *smartService) AnnouncementDraft(userID, announcementID uint) (model.Sma
 		return model.SmartDraft{}, err
 	}
 	if draft.ID == 0 {
-		if err := global.MAA_DB.Where("dedup_key = ?", dedupKey).First(&draft).Error; err != nil {
+		if err := global.MAA_DB.Select(smartDraftModelColumns).Where("dedup_key = ?", dedupKey).First(&draft).Error; err != nil {
 			return model.SmartDraft{}, err
 		}
 	}
@@ -1137,7 +1143,7 @@ func scheduleDraftNote(payload common.JSONMap) string {
 
 func (s *smartService) AcceptDraft(ctx context.Context, userID, authorityID uint, userName string, draftID uint) (any, error) {
 	var draft model.SmartDraft
-	if err := global.MAA_DB.Where("id = ? AND user_id = ? AND status = ?", draftID, userID, model.DraftStatusDraft).First(&draft).Error; err != nil {
+	if err := global.MAA_DB.Select(smartDraftModelColumns).Where("id = ? AND user_id = ? AND status = ?", draftID, userID, model.DraftStatusDraft).First(&draft).Error; err != nil {
 		return nil, err
 	}
 	if draft.ExpiresAt != nil && draft.ExpiresAt.Before(time.Now()) {
@@ -1201,7 +1207,7 @@ func (s *smartService) AcceptDraft(ctx context.Context, userID, authorityID uint
 
 func (s *smartService) Drafts(userID uint, draftType string) ([]model.SmartDraft, error) {
 	var list []model.SmartDraft
-	db := global.MAA_DB.Where("user_id = ?", userID)
+	db := global.MAA_DB.Select(smartDraftModelColumns).Where("user_id = ?", userID)
 	if draftType != "" {
 		db = db.Where("draft_type = ?", draftType)
 	}
@@ -1219,6 +1225,6 @@ func (s *smartService) DraftPage(userID uint, draftType string, pageInfo *common
 		return nil, 0, err
 	}
 	var list []model.SmartDraft
-	err := query.Order("created_at DESC, id DESC").Scopes(pageInfo.Paginate()).Find(&list).Error
+	err := query.Select(smartDraftModelColumns).Order("created_at DESC, id DESC").Scopes(pageInfo.Paginate()).Find(&list).Error
 	return list, total, err
 }

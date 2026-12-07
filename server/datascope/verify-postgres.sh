@@ -24,6 +24,7 @@ image=${MAA_DATASCOPE_TEST_IMAGE:-postgres:18}
   cd "$repo/server"
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$scratch/datascope.test" ./datascope
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$scratch/schedule.test" ./plugin/schedule/service
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$scratch/smart.test" ./plugin/smart/service
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags timetzdata -trimpath -o "$scratch/maa-server" .
 )
 fixture=$(docker run --rm -d --platform linux/amd64 --network none --user postgres \
@@ -42,12 +43,13 @@ docker exec "$fixture" createdb -h 127.0.0.1 -U maa_fixture maa_datascope_test
 # /tmp is a non-executable tmpfs. Copy executables to the fixture's private
 # writable layer and run them as its non-root postgres user.
 docker exec -u 0 "$fixture" mkdir /maa-verify
-for executable in datascope.test schedule.test maa-server; do
+for executable in datascope.test schedule.test smart.test maa-server; do
   docker exec -u 0 -i "$fixture" sh -ec 'dd status=none of="/maa-verify/$1"; chmod 755 "/maa-verify/$1"' sh "$executable" < "$scratch/$executable"
 done
 test_dsn='postgresql://maa_fixture@127.0.0.1/maa_datascope_test?sslmode=disable'
 docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/datascope.test -test.v
 docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/schedule.test -test.run '^TestScheduleTenant(DualWrite|CalendarRead|Inbox|CalendarEdit)Postgres$' -test.v
+docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/smart.test -test.run '^TestSmartDraftTenantExpansionPostgres$' -test.v
 
 docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE sys_users (id bigint PRIMARY KEY, deleted_at timestamptz, enable integer NOT NULL DEFAULT 1);
@@ -157,7 +159,7 @@ printf '%s\n' "$draft_plan" | python3 -c '
 import json, sys
 report = json.load(sys.stdin)
 assert "schedule" not in report, report
-assert report["smartDraft"] == {"schema":"available", "drafts":{"total":3,"softDeleted":1,"verified":1,"ownerIssues":{"missing_user":1}}}, report
+assert report["smartDraft"] == {"schema":"available", "tenantSchema":"unprepared", "drafts":{"total":3,"softDeleted":1,"verified":1,"ownerIssues":{"missing_user":1}}}, report
 print("Built CLI smart draft plan: SELECT-only role, private columns excluded and current owner counts verified")'
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
   -c 'ALTER TABLE smart_drafts ENABLE ROW LEVEL SECURITY'
@@ -175,6 +177,44 @@ print('Built CLI smart draft plan: RLS denial is sanitized and no partial JSON e
 PY
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
   -c 'ALTER TABLE smart_drafts DISABLE ROW LEVEL SECURITY'
+
+docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
+CREATE SCHEMA smart_draft_expand_cli;
+SET search_path = smart_draft_expand_cli;
+CREATE TABLE sys_users (id bigint PRIMARY KEY, deleted_at timestamptz, enable integer NOT NULL);
+CREATE TABLE sys_authorities (authority_id bigint PRIMARY KEY, deleted_at timestamptz);
+CREATE TABLE smart_drafts (id bigint PRIMARY KEY, user_id bigint NOT NULL, deleted_at timestamptz, dedup_key text UNIQUE, payload text);
+INSERT INTO sys_users VALUES (1,NULL,1);
+INSERT INTO sys_authorities VALUES (888,NULL);
+INSERT INTO smart_drafts VALUES (10,1,NULL,'legacy','synthetic draft'),(11,1,CURRENT_TIMESTAMP,'deleted','synthetic deleted draft');
+SQL
+docker exec "$fixture" sh -ec 'umask 077; sed "s/sslmode=disable/sslmode=disable search_path=smart_draft_expand_cli/" /tmp/fixture.yaml > /tmp/draft-expand.yaml'
+expand_draft() {
+  docker exec "$fixture" /maa-verify/maa-server data-scope expand-smart-draft --config /tmp/draft-expand.yaml --expect-db maa_datascope_test --expect-schema smart_draft_expand_cli --confirm-smart-draft-expand
+}
+if draft_unprepared=$(expand_draft 2>"$scratch/draft-expand.err"); then
+  printf 'Smart draft expansion accepted an unprepared organization\n' >&2
+  exit 1
+fi
+test -z "$draft_unprepared"
+python3 - "$scratch/draft-expand.err" <<'PY'
+from pathlib import Path
+import sys
+assert 'organization_structure_required' in Path(sys.argv[1]).read_text()
+PY
+docker exec "$fixture" /maa-verify/maa-server data-scope bootstrap --config /tmp/draft-expand.yaml --expect-db maa_datascope_test --confirm-bootstrap > /dev/null
+draft_expanded=$(expand_draft)
+printf '%s\n' "$draft_expanded" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r=={"schemaName":"smart_draft_expand_cli","tenantSchema":"expanded","applied":True},r'
+draft_repeated=$(expand_draft)
+printf '%s\n' "$draft_repeated" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r=={"schemaName":"smart_draft_expand_cli","tenantSchema":"expanded","applied":False},r'
+docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/draft-expand.yaml --module smart-draft | python3 -c '
+import json,sys
+r=json.load(sys.stdin)["smartDraft"]
+assert r=={"schema":"available","tenantSchema":"expanded","drafts":{"total":2,"softDeleted":1,"verified":1,"ownerIssues":{}}},r
+print("Built CLI expand-smart-draft: explicit target, organization gate, atomic expansion and repeat no-op verified")'
+draft_nulls=$(docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -Atqc 'SELECT count(*)::text || chr(58) || count(tenant_id)::text FROM smart_draft_expand_cli.smart_drafts')
+test "$draft_nulls" = '2:0'
+printf 'Built CLI expand-smart-draft: all historical tenants remain NULL\n'
 
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
   -c 'ALTER TABLE work_schedules DROP CONSTRAINT work_schedules_pkey'

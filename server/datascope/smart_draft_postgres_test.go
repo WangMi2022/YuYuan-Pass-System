@@ -90,7 +90,7 @@ func TestSmartDraftPlanPostgres(t *testing.T) {
 			t.Fatal("smart draft plan also scanned schedules")
 		}
 	}
-	legacy := `{"schema":"available","drafts":{"total":16,"softDeleted":1,"verified":0,"ownerIssues":{"invalid_user_id":3,"missing_user":1,"deleted_user":1,"inactive_user":1,"organization_unverified":9}}}`
+	legacy := `{"schema":"available","tenantSchema":"unprepared","drafts":{"total":16,"softDeleted":1,"verified":0,"ownerIssues":{"invalid_user_id":3,"missing_user":1,"deleted_user":1,"inactive_user":1,"organization_unverified":9}}}`
 
 	t.Run("all legacy owner classes without payload or organization tables", func(t *testing.T) {
 		checkDraft(t, run(t, configPath, "--module", "smart-draft"), legacy)
@@ -124,7 +124,7 @@ func TestSmartDraftPlanPostgres(t *testing.T) {
 	t.Run("empty available table has explicit zero counts", func(t *testing.T) {
 		exec(`ALTER TABLE smart_drafts RENAME TO fixture_drafts; CREATE TABLE smart_drafts (LIKE fixture_drafts INCLUDING ALL)`)
 		defer exec(`DROP TABLE smart_drafts; ALTER TABLE fixture_drafts RENAME TO smart_drafts`)
-		checkDraft(t, run(t, configPath, "--module", "smart-draft"), `{"schema":"available","drafts":{"total":0,"softDeleted":0,"verified":0,"ownerIssues":{}}}`)
+		checkDraft(t, run(t, configPath, "--module", "smart-draft"), `{"schema":"available","tenantSchema":"unprepared","drafts":{"total":0,"softDeleted":0,"verified":0,"ownerIssues":{}}}`)
 	})
 	t.Run("concurrent commit stays outside the established read snapshot", func(t *testing.T) {
 		tx, err := pool.BeginTx(ctx, nil)
@@ -216,12 +216,14 @@ func TestSmartDraftPlanPostgres(t *testing.T) {
 		UPDATE sys_users SET tenant_id = 200, primary_department_id = 2000 WHERE id = 9;
 		UPDATE sys_users SET tenant_id = 300, primary_department_id = 3000 WHERE id = 10;
 		INSERT INTO sys_user_departments VALUES (100,1,1000,true),(100,6,1001,true),(100,7,1001,true),(100,8,2000,true),(200,9,2000,true),(300,10,3000,true),(100,11,1000,true),(100,11,1000,true)`)
-	ready := `{"schema":"available","drafts":{"total":16,"softDeleted":1,"verified":2,"ownerIssues":{"invalid_user_id":3,"missing_user":1,"deleted_user":1,"inactive_user":1,"unassigned_organization":1,"missing_primary_membership":1,"conflicting_organization":3,"inactive_organization":2}}}`
+	ready := `{"schema":"available","tenantSchema":"unprepared","drafts":{"total":16,"softDeleted":1,"verified":2,"ownerIssues":{"invalid_user_id":3,"missing_user":1,"deleted_user":1,"inactive_user":1,"unassigned_organization":1,"missing_primary_membership":1,"conflicting_organization":3,"inactive_organization":2}}}`
 	t.Run("current organization classifications do not establish history", func(t *testing.T) {
 		checkDraft(t, run(t, configPath, "--module", "smart-draft"), ready)
 		exec(`ALTER TABLE smart_drafts ADD COLUMN tenant_id bigint; UPDATE smart_drafts SET tenant_id = -7654321`)
-		checkDraft(t, run(t, configPath, "--module", "smart-draft"), ready)
+		checkDraft(t, run(t, configPath, "--module", "smart-draft"), strings.Replace(ready, `"tenantSchema":"unprepared"`, `"tenantSchema":"partial"`, 1))
 	})
+	ready = strings.Replace(ready, `"tenantSchema":"unprepared"`, `"tenantSchema":"partial"`, 1)
+	legacy = strings.Replace(legacy, `"tenantSchema":"unprepared"`, `"tenantSchema":"partial"`, 1)
 	for _, tc := range []struct{ name, change, restore string }{
 		{"partial organization column", `ALTER TABLE sys_user_departments RENAME COLUMN is_primary TO fixture_primary`, `ALTER TABLE sys_user_departments RENAME COLUMN fixture_primary TO is_primary`},
 		{"partial organization key", `ALTER TABLE sys_departments DROP CONSTRAINT sys_departments_pkey`, `ALTER TABLE sys_departments ADD PRIMARY KEY (id)`},
