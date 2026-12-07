@@ -230,19 +230,35 @@ PostgreSQL RLS 作为第二阶段防御：只有在应用过滤、迁移、连�
 - 初始化前重新核对现状。写事务显式使用 `READ COMMITTED`，不继承会话默认的可重复读或可串行化快照；账号/角色锁等待期间已提交的账号会纳入锁后检查、分配及最终报告，已有组织也在取得组织表锁后重新检查。多个租户、来源不明的半迁移结构、矛盾的主部门关系会拒绝执行；已有多部门或角色范围时，不会自动填补存在歧义的空归属。可重复运行，DDL 和写入同事务回滚，锁等待有上限。
 - 上述步骤不迁移业务记录，不删除旧字段和索引。日历事件及其提醒可先按现有用户与父日程做归属预检；资产、文档等缺少可验证所有者的存量记录需列为待治理，不按名称或角色关系猜测。
 
-#### 智能草稿当前所有者预检（只读）
+#### 智能草稿当前所有者预检与历史归属预演（只读）
 
 ```bash
 /app/server data-scope plan --config /app/config.yaml --module smart-draft
 ```
 
-在同一个 PostgreSQL `REPEATABLE READ READ ONLY` 事务中追加 `smartDraft` 报告；绑定当前单个 schema，设置 `row_security=off`，成功提交后才输出 JSON。无 module 的 `plan` 和 `--module schedule` 不扫描草稿。此入口不启动 HTTP、定时任务或 AutoMigrate，不执行结构扩展、回填、业务写入或权限变更。
+在同一个 PostgreSQL `REPEATABLE READ READ ONLY` 事务中追加 `smartDraft` 所有者报告和回填预演；绑定当前单个 schema，设置 `row_security=off`，成功提交后才输出 JSON。无 module 的 `plan` 和 `--module schedule` 不扫描草稿。此入口不启动 HTTP、定时任务或 AutoMigrate，不执行结构扩展、回填、业务写入或权限变更。
 
 - `smartDraft.schema` 为 `available` 时返回 `drafts: {total, softDeleted, verified, ownerIssues}`。草稿表不存在为 `absent`；必需列、草稿或用户的单列 `id` 主键缺失，或 relation 为视图、使用普通继承时为 `partial`，均省略计数。宣称 `available` 的范围仅为当前所有者统计所需结构，不代表完整业务结构或租户隔离已就绪。
 - `total` 包含软删行，`softDeleted` 单独统计；其余活跃行互斥归类，满足 `total - softDeleted = verified + sum(ownerIssues)`。不按草稿状态、类型、到期时间筛选。`ownerIssues` 与日程预检采用相同优先级：无效用户 ID、用户不存在、用户软删、账号未启用，其后核对当前组织；组织未准备或残缺时正常账号记为 `organization_unverified`，其余组织原因沿用日程预检的分类。
-- 仅查询 `smart_drafts.id/user_id/deleted_at`、必要的账号和当前组织字段，不读取 payload、来源、公告、资产、日程、幂等键或错误正文，不输出记录 ID、账号信息和内容。缺少 SELECT 权限或受 RLS 隐藏数据时命令失败，不输出被筛选的零计数或局部报告。
-- `verified` 只证明账号**当前**启用且当前租户、主部门、主成员关系有效且唯一；不证明草稿的历史租户。现有草稿没有租户快照，`source_id` 在公告日程草稿中指公告，业务草稿可为零，不能从它或 payload 推断历史归属。`smartDraft.tenantSchema` 仅由目录元数据区分 `unprepared/expanded/partial`，不读取行内租户值；额外出现但未满足完整扩展契约的 tenant 列记为 `partial`。不生成回填候选或 enforce readiness。
-- 草稿后续仍需独立的结构扩展、历史证据、创建/复用/刷新/确认全路径与跨业务关联契约；现有日程双写不能代替草稿归属核验。个人草稿的目标范围始终为本人及当前租户，角色 `888/all` 不扩大个人权限。生产结构、归属和隔离开关的变更仍须另行批准。
+- 所有者统计只查询 `smart_drafts.id/user_id/deleted_at`、必要的账号和当前组织字段；结构就绪后的回填预演额外读取草稿的已存 `tenant_id`。不读取 payload、来源、公告、资产、日程、幂等键或错误正文，不输出记录 ID、账号信息和内容。缺少 SELECT 权限或受 RLS 隐藏数据时命令失败，不输出被筛选的零计数或局部报告。
+- `verified` 只证明账号**当前**启用且当前租户、主部门、主成员关系有效且唯一；不证明草稿的历史租户。现有草稿没有租户快照，`source_id` 在公告日程草稿中指公告，业务草稿可为零，不能从它或 payload 推断历史归属。`smartDraft.tenantSchema` 仅由目录元数据区分 `unprepared/expanded/partial`，不读取行内租户值；额外出现但未满足完整扩展契约的 tenant 列记为 `partial`。该结构状态不表示历史归属、回填候选或 enforce readiness；下节候选还须单独提供证据。
+- 草稿后续仍需独立批准结构扩展和历史回填，并补齐创建/复用/刷新/确认全路径与跨业务关联契约；现有日程双写不能代替草稿归属核验。个人草稿的目标范围始终为本人及当前租户，角色 `888/all` 不扩大个人权限。生产结构、归属和隔离开关的变更仍须另行批准。
+
+##### 草稿历史归属回填预演（只读）
+
+同一个 `plan --module smart-draft` 报告在 `smartDraft.backfill` 给出预演。组织不是 `ready` 或草稿租户结构不是 `expanded` 时，显示 `state: blocked` 和 `organization_not_ready` / `smart_draft_tenant_schema_not_expanded`，省略 `drafts` 数量；草稿表本身不可读时维持 `schema: absent/partial`，不生成回填节。
+
+```bash
+/app/server data-scope plan --config /app/config.yaml --module smart-draft \
+  --smart-draft-evidence "$approved_smart_draft_evidence"
+```
+
+- 证据文件独立于日程证据，首行严格为 `database,schema,draft_id,user_id,tenant_id`，包含同一个数据库和 schema 的 1–500 个不重复草稿 ID；三个 ID 均为正的 64 位有符号整数。只接收不超过 64 KiB 的普通 CSV 文件，参数只适用于 `plan --module smart-draft`，不能用于初始化、结构扩展或日程回填。文件与连接的数据库或 schema 不符时，命令失败且不输出局部 JSON。
+- 证据必须来自经独立复核的历史记录，逐条证明原草稿、原用户及租户的关系。当前成员关系、默认租户、`source_id`、payload、公告或日程关联都不能生成或替代证据；同名数据库和 schema 也不能证明实例或恢复批次相同。由操作员另行核对实际实例与恢复来源，将证据保存在可控目录中，预演期间不得替换文件，不上传或提交真实证据。程序只核验输入与当前记录是否吻合，不鉴定证据来源或自动批准历史归属。
+- `state: available` 只表示可以统计。每条未软删草稿恰好计入一类：`candidates`（空租户、有效当前所有者且历史证据逐项吻合）、`alreadyAssigned`（已有租户与当前有效归属吻合）或按原因分组的 `blocked`。不按草稿状态、类型或到期时间过滤；`drafts.total - drafts.softDeleted = candidates + alreadyAssigned + sum(blocked)`。软删行仍在所有者报告中单独统计，不作为回填候选。
+- 判定顺序为当前所有者问题、已有租户的 `tenant_mismatch`、已有相符归属，最后才核对空归属行的 `historical_evidence_missing` 或 `historical_evidence_mismatch`。证据只按草稿 ID 匹配，还须同时匹配该草稿用户与当前有效租户；证据中的不存在或软删草稿不增加候选，另一草稿或来源记录的证据不会传播。`alreadyAssigned` 不要求补充证据，也不追认已有值的历史正确性。
+- 可省略证据；其余检查通过的空归属行仍记为 `historical_evidence_missing`。组织、草稿、已存租户和预演使用同一 `REPEATABLE READ READ ONLY` 快照，不输出证据路径、内容或记录 ID。已扩展结构需要 SELECT 草稿的 `tenant_id`；权限不足或受 RLS 隐藏数据时失败，即使草稿为空也不回退到旧统计。payload、来源、错误正文、状态和到期字段不需要读取权限。
+- 本轮只提供预演，不新增草稿写回填命令，不改变业务读写权限，也不启用租户双写或过滤。数据库参数日志可能记录绑定的证据值，执行前须核对日志配置与访问权限；预演结果不能作为生产写入批准。
 
 ##### 草稿可空租户结构扩展（待显式批准后执行）
 

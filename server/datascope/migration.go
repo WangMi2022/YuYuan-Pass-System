@@ -75,8 +75,9 @@ type schedulePlanOptions struct {
 }
 
 type planOptions struct {
-	schedule   *schedulePlanOptions
-	smartDraft bool
+	schedule           *schedulePlanOptions
+	smartDraft         bool
+	smartDraftEvidence smartDraftEvidence
 }
 
 func inspectPlan(ctx context.Context, db *sql.DB, options planOptions) (Report, error) {
@@ -102,6 +103,9 @@ func inspectPlan(ctx context.Context, db *sql.DB, options planOptions) (Report, 
 			return Report{}, err
 		}
 		if options.smartDraft {
+			if err := options.smartDraftEvidence.validateTarget(database, schema); err != nil {
+				return Report{}, err
+			}
 			shape, err = inspectSmartDraftShape(ctx, tx, schema)
 		} else {
 			shape, err = inspectScheduleShape(ctx, tx, schema)
@@ -116,7 +120,7 @@ func inspectPlan(ctx context.Context, db *sql.DB, options planOptions) (Report, 
 	}
 	organizationReady := report.Schema == "ready"
 	if options.smartDraft {
-		report.SmartDraft, err = inspectSmartDraft(ctx, tx, shape.state, organizationReady)
+		report.SmartDraft, err = inspectSmartDraft(ctx, tx, shape.state, organizationReady, options.smartDraftEvidence)
 		if err != nil {
 			return Report{}, err
 		}

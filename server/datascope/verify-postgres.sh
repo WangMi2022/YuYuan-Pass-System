@@ -159,7 +159,7 @@ printf '%s\n' "$draft_plan" | python3 -c '
 import json, sys
 report = json.load(sys.stdin)
 assert "schedule" not in report, report
-assert report["smartDraft"] == {"schema":"available", "tenantSchema":"unprepared", "drafts":{"total":3,"softDeleted":1,"verified":1,"ownerIssues":{"missing_user":1}}}, report
+assert report["smartDraft"] == {"schema":"available", "tenantSchema":"unprepared", "drafts":{"total":3,"softDeleted":1,"verified":1,"ownerIssues":{"missing_user":1}},"backfill":{"state":"blocked","blockers":["smart_draft_tenant_schema_not_expanded"]}}, report
 print("Built CLI smart draft plan: SELECT-only role, private columns excluded and current owner counts verified")'
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
   -c 'ALTER TABLE smart_drafts ENABLE ROW LEVEL SECURITY'
@@ -210,11 +210,24 @@ printf '%s\n' "$draft_repeated" | python3 -c 'import json,sys; r=json.load(sys.s
 docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/draft-expand.yaml --module smart-draft | python3 -c '
 import json,sys
 r=json.load(sys.stdin)["smartDraft"]
-assert r=={"schema":"available","tenantSchema":"expanded","drafts":{"total":2,"softDeleted":1,"verified":1,"ownerIssues":{}}},r
+assert r=={"schema":"available","tenantSchema":"expanded","drafts":{"total":2,"softDeleted":1,"verified":1,"ownerIssues":{}},"backfill":{"state":"available","blockers":[],"drafts":{"candidates":0,"alreadyAssigned":0,"blocked":{"historical_evidence_missing":1}}}},r
 print("Built CLI expand-smart-draft: explicit target, organization gate, atomic expansion and repeat no-op verified")'
 draft_nulls=$(docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -Atqc 'SELECT count(*)::text || chr(58) || count(tenant_id)::text FROM smart_draft_expand_cli.smart_drafts')
 test "$draft_nulls" = '2:0'
 printf 'Built CLI expand-smart-draft: all historical tenants remain NULL\n'
+docker exec -i "$fixture" sh -ec 'umask 077; dd status=none of=/tmp/draft-evidence.csv' <<'CSV'
+database,schema,draft_id,user_id,tenant_id
+maa_datascope_test,smart_draft_expand_cli,10,1,1
+CSV
+docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/draft-expand.yaml --module smart-draft --smart-draft-evidence /tmp/draft-evidence.csv | python3 -c '
+import json,sys
+r=json.load(sys.stdin)["smartDraft"]
+assert r["backfill"]=={"state":"available","blockers":[],"drafts":{"candidates":1,"alreadyAssigned":0,"blocked":{}}},r
+assert r["drafts"]=={"total":2,"softDeleted":1,"verified":1,"ownerIssues":{}},r
+print("Built CLI smart draft rehearsal: only matching independent history qualifies; soft-deleted draft excluded")'
+draft_nulls=$(docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -Atqc 'SELECT count(*)::text || chr(58) || count(tenant_id)::text FROM smart_draft_expand_cli.smart_drafts')
+test "$draft_nulls" = '2:0'
+printf 'Built CLI smart draft rehearsal: all historical tenants remain NULL\n'
 
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
   -c 'ALTER TABLE work_schedules DROP CONSTRAINT work_schedules_pkey'

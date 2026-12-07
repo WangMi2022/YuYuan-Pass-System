@@ -25,7 +25,7 @@ var (
 )
 
 const usage = `用法：
-  server data-scope [plan] --config <配置路径> [--module schedule [--schedule-evidence <CSV>] [--observe-schedule-scope] | --module smart-draft]
+  server data-scope [plan] --config <配置路径> [--module schedule [--schedule-evidence <CSV>] [--observe-schedule-scope] | --module smart-draft [--smart-draft-evidence <CSV>]]
   server data-scope bootstrap --config <配置路径> --expect-db <数据库名> --confirm-bootstrap
   server data-scope expand-schedule --config <配置路径> --expect-db <数据库名> --confirm-schedule-expand
   server data-scope expand-smart-draft --config <配置路径> --expect-db <数据库名> --expect-schema <schema> --confirm-smart-draft-expand
@@ -33,7 +33,7 @@ const usage = `用法：
 
 plan：只读统计 PostgreSQL 组织归属情况（默认）。
   --module schedule 追加个人日程及提醒的归属预检。
-  --module smart-draft 追加智能草稿当前所有者关系的归属预检，不证明历史租户。
+  --module smart-draft 追加智能草稿当前所有者关系及历史证据回填预演，不证明历史租户。
   --observe-schedule-scope 额外统计拟议租户范围的过滤差异，不改变访问权限。
 bootstrap：初始化单组织旧库的默认租户、根部门和账号归属，不改变读取权限。
 expand-schedule：只扩展日程和提醒的可空租户归属结构，不回填或改变查询。
@@ -64,6 +64,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	confirmBackfill := flags.Bool("confirm-schedule-backfill", false, "acknowledge schedule ownership writes")
 	module := flags.String("module", "", "optional read-only business module")
 	evidencePath := flags.String("schedule-evidence", "", "approved historical schedule ownership CSV")
+	draftEvidencePath := flags.String("smart-draft-evidence", "", "approved historical draft ownership CSV for read-only rehearsal")
 	observeScheduleScope := flags.Bool("observe-schedule-scope", false, "compare legacy and scoped schedule eligibility without changing access")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		_, err = io.WriteString(out, usage)
@@ -77,6 +78,9 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	smartDraftPlan := mode == "plan" && *module == "smart-draft"
 	if seen["module"] && !schedulePlan && !smartDraftPlan {
 		return errors.New("--module schedule 或 --module smart-draft 仅适用于只读 plan")
+	}
+	if seen["smart-draft-evidence"] && !smartDraftPlan {
+		return errors.New("--smart-draft-evidence 仅适用于 plan --module smart-draft")
 	}
 	if seen["observe-schedule-scope"] && !schedulePlan {
 		return errors.New("--observe-schedule-scope 仅适用于 plan --module schedule")
@@ -132,6 +136,14 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 	}
+	var draftEvidence smartDraftEvidence
+	if seen["smart-draft-evidence"] {
+		var err error
+		draftEvidence, err = loadSmartDraftEvidence(*draftEvidencePath)
+		if err != nil {
+			return err
+		}
+	}
 	reader := viper.New()
 	reader.SetConfigType("yaml")
 	reader.SetConfigFile(*path)
@@ -163,7 +175,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	case "backfill-schedule":
 		result, err = backfillSchedule(ctx, db, *expected, *expectedSchema, *batchSize, evidence)
 	case "plan":
-		options := planOptions{smartDraft: smartDraftPlan}
+		options := planOptions{smartDraft: smartDraftPlan, smartDraftEvidence: draftEvidence}
 		if schedulePlan {
 			options.schedule = &schedulePlanOptions{evidence: evidence, observeScope: *observeScheduleScope}
 		}
@@ -171,7 +183,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if err != nil {
 		if errors.Is(err, ErrDatabaseMismatch) || errors.Is(err, ErrSchemaMismatch) || errors.Is(err, ErrUnsafeBootstrap) ||
-			errors.Is(err, ErrUnsafeScheduleExpansion) || errors.Is(err, ErrUnsafeSmartDraftExpansion) || errors.Is(err, ErrUnsafeScheduleBackfill) || errors.Is(err, ErrScheduleEvidenceTarget) ||
+			errors.Is(err, ErrUnsafeScheduleExpansion) || errors.Is(err, ErrUnsafeSmartDraftExpansion) || errors.Is(err, ErrUnsafeScheduleBackfill) || errors.Is(err, ErrScheduleEvidenceTarget) || errors.Is(err, ErrSmartDraftEvidenceTarget) ||
 			errors.Is(err, ErrUninitializedDatabase) || errors.Is(err, ErrMigrationBusy) {
 			return err
 		}
