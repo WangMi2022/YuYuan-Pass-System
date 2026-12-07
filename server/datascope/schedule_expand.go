@@ -89,14 +89,22 @@ type scheduleWriteTx interface {
 
 // PrepareScheduleTenantWrite checks the expand-only contract in the caller's
 // existing PostgreSQL transaction, without changing schema or reading records.
-// Take write-compatible table locks before row locks or catalog inspection.
+// Bind the current schema before taking write-compatible table locks, so the
+// catalog contract, actor resolution and writes address the same relations.
 func PrepareScheduleTenantWrite(ctx context.Context, tx scheduleWriteTx) error {
-	var schema, replicationRole string
-	if err := tx.QueryRowContext(ctx, `SELECT current_schema(), current_setting('session_replication_role')`).Scan(&schema, &replicationRole); err != nil {
+	var schema sql.NullString
+	var replicationRole string
+	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.current_schema(), pg_catalog.current_setting('session_replication_role')`).Scan(&schema, &replicationRole); err != nil {
 		return err
 	}
 	if replicationRole != "origin" {
 		return fmt.Errorf("%w: schedule_dual_write_requires_origin_session", ErrUnsafeScheduleExpansion)
+	}
+	if !schema.Valid || schema.String == "" || strings.HasPrefix(schema.String, "pg_") || schema.String == "information_schema" {
+		return fmt.Errorf("%w: invalid_schedule_schema", ErrUnsafeScheduleExpansion)
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_catalog.set_config('search_path', pg_catalog.quote_ident($1) || ', pg_temp', true)`, schema.String); err != nil {
+		return err
 	}
 	// ROW EXCLUSIVE blocks trigger changes and backfill before a writer can
 	// lock parent rows, but is compatible with ordinary concurrent inserts.
@@ -110,7 +118,7 @@ func PrepareScheduleTenantWrite(ctx context.Context, tx scheduleWriteTx) error {
 			return err
 		}
 	}
-	state, err := checkScheduleExpansionTarget(ctx, tx, schema)
+	state, err := checkScheduleExpansionTarget(ctx, tx, schema.String)
 	if err != nil {
 		return err
 	}
@@ -121,10 +129,21 @@ func PrepareScheduleTenantWrite(ctx context.Context, tx scheduleWriteTx) error {
 }
 
 // PrepareScheduleTenantRead validates the same complete expansion as writes,
-// including reminder structure, but only takes ACCESS SHARE table locks. It must
-// run in the same read transaction as actor resolution and business queries;
+// including reminder structure, but only takes ACCESS SHARE table locks after
+// binding the current schema. It must run in the same read transaction as actor
+// resolution and business queries;
 // it neither migrates data nor claims the trigger protection of the write gate.
 func PrepareScheduleTenantRead(ctx context.Context, tx scheduleWriteTx) error {
+	var schema sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.current_schema()`).Scan(&schema); err != nil {
+		return err
+	}
+	if !schema.Valid || schema.String == "" || strings.HasPrefix(schema.String, "pg_") || schema.String == "information_schema" {
+		return fmt.Errorf("%w: invalid_schedule_schema", ErrUnsafeScheduleExpansion)
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_catalog.set_config('search_path', pg_catalog.quote_ident($1) || ', pg_temp', true)`, schema.String); err != nil {
+		return err
+	}
 	for _, statement := range []string{
 		`SET LOCAL lock_timeout = '3s'`,
 		`SET LOCAL row_security = off`,
@@ -135,11 +154,7 @@ func PrepareScheduleTenantRead(ctx context.Context, tx scheduleWriteTx) error {
 			return err
 		}
 	}
-	var schema string
-	if err := tx.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
-		return err
-	}
-	state, err := checkScheduleExpansionTarget(ctx, tx, schema)
+	state, err := checkScheduleExpansionTarget(ctx, tx, schema.String)
 	if err != nil {
 		return err
 	}

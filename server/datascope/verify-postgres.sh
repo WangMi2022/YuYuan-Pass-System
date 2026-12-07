@@ -48,7 +48,7 @@ for executable in datascope.test schedule.test smart.test maa-server; do
 done
 test_dsn='postgresql://maa_fixture@127.0.0.1/maa_datascope_test?sslmode=disable'
 docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/datascope.test -test.v
-docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/schedule.test -test.run '^TestScheduleTenant(DualWrite|CalendarRead|Inbox|CalendarEdit)Postgres$' -test.v
+docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/schedule.test -test.run '^TestScheduleTenant(DualWrite|CalendarRead|Inbox|CalendarEdit|Schema)Postgres$' -test.v
 docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/smart.test -test.run '^TestSmartDraftTenant(Expansion|Read)Postgres$' -test.v
 
 docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
