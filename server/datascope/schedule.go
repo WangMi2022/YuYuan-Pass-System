@@ -102,58 +102,9 @@ type ScheduleNotificationCounts struct {
 	ParentIssues map[string]int64 `json:"parentIssues"`
 }
 
-type schedulePlanShape struct {
-	scheduleState        string
-	organizationComplete bool
-}
-
-func inspectScheduleShape(ctx context.Context, tx scheduleCatalogQuerier, schema string) (schedulePlanShape, error) {
-	// A present table with only the expected columns is not necessarily safe to
-	// count. Every lookup key also needs an enforced single-column primary key.
-	// Ordinary inheritance can bypass parent uniqueness and foreign keys;
-	// declarative partitions preserve those constraints.
-	var shape schedulePlanShape
-	var tables int
-	var complete bool
-	err := tx.QueryRowContext(ctx, `WITH required(section, table_name, columns, id_key) AS (VALUES
-		('schedule', 'work_schedules', ARRAY['id', 'user_id', 'deleted_at'], true),
-		('schedule', 'work_schedule_notifications', ARRAY['schedule_id', 'user_id', 'deleted_at'], false),
-		('owner', 'sys_users', ARRAY['id', 'enable', 'deleted_at'], true),
-		('organization', 'sys_users', ARRAY['id', 'tenant_id', 'primary_department_id'], true),
-		('organization', 'sys_tenants', ARRAY['id', 'code', 'status', 'is_default'], true),
-		('organization', 'sys_departments', ARRAY['id', 'tenant_id', 'code', 'status', 'parent_id', 'path'], true),
-		('organization', 'sys_user_departments', ARRAY['tenant_id', 'user_id', 'department_id', 'is_primary'], false)
-	), relations AS (
-		SELECT r.section, c.oid IS NOT NULL AS present,
-			COALESCE(c.relkind IN ('r', 'p') AND (c.relkind = 'p' OR NOT EXISTS (
-				SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid
-			)) AND cardinality(r.columns) = (
-				SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid
-				AND a.attnum > 0 AND NOT a.attisdropped AND a.attname = ANY(r.columns)
-			) AND (NOT r.id_key OR EXISTS (
-				SELECT 1 FROM pg_catalog.pg_constraint p
-				JOIN pg_catalog.pg_attribute a ON a.attrelid = p.conrelid AND a.attnum = p.conkey[1]
-				WHERE p.conrelid = c.oid AND p.contype = 'p' AND cardinality(p.conkey) = 1 AND a.attname = 'id'
-			)), false) AS complete
-		FROM required r LEFT JOIN pg_catalog.pg_class c ON c.relname = r.table_name
-		AND c.relnamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = $1)
-	)
-	SELECT count(*) FILTER (WHERE section = 'schedule' AND present),
-		bool_and(complete) FILTER (WHERE section IN ('schedule', 'owner')),
-		bool_and(complete) FILTER (WHERE section = 'organization')
-	FROM relations`, schema).Scan(&tables, &complete, &shape.organizationComplete)
-	if err != nil {
-		return schedulePlanShape{}, err
-	}
-	switch {
-	case tables == 0:
-		shape.scheduleState = "absent"
-	case !complete:
-		shape.scheduleState = "partial"
-	default:
-		shape.scheduleState = "available"
-	}
-	return shape, nil
+func inspectScheduleShape(ctx context.Context, tx scheduleCatalogQuerier, schema string) (businessPlanShape, error) {
+	return inspectBusinessShape(ctx, tx, schema, `('business', 'work_schedules', ARRAY['id', 'user_id', 'deleted_at'], true),
+		('business', 'work_schedule_notifications', ARRAY['schedule_id', 'user_id', 'deleted_at'], false)`)
 }
 
 func scheduleTenantBlockers(organizationReady bool, tenantSchema string) []string {

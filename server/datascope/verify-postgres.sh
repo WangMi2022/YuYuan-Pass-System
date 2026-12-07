@@ -54,6 +54,8 @@ CREATE TABLE sys_users (id bigint PRIMARY KEY, deleted_at timestamptz, enable in
 CREATE TABLE sys_authorities (authority_id bigint PRIMARY KEY, deleted_at timestamptz);
 CREATE TABLE work_schedules (id bigint PRIMARY KEY, user_id bigint, deleted_at timestamptz, title text);
 CREATE TABLE work_schedule_notifications (id bigint PRIMARY KEY, schedule_id bigint, user_id bigint, deleted_at timestamptz, content text);
+CREATE TABLE smart_drafts (id bigint PRIMARY KEY, user_id bigint, deleted_at timestamptz, payload text DEFAULT 'synthetic private draft payload', source_id bigint DEFAULT 7654321);
+INSERT INTO smart_drafts (id,user_id,deleted_at) VALUES (10,1,NULL),(11,404,NULL),(12,0,CURRENT_TIMESTAMP);
 INSERT INTO sys_users (id) VALUES (1);
 INSERT INTO sys_authorities VALUES (888, NULL);
 INSERT INTO work_schedules VALUES (10, 1, NULL, 'synthetic schedule title');
@@ -127,6 +129,8 @@ INSERT INTO work_schedule_notifications (id, schedule_id, user_id, deleted_at) V
 CREATE ROLE maa_fixture_reader LOGIN;
 GRANT USAGE ON SCHEMA public TO maa_fixture_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO maa_fixture_reader;
+REVOKE SELECT ON smart_drafts FROM maa_fixture_reader;
+GRANT SELECT (id,user_id,deleted_at) ON smart_drafts TO maa_fixture_reader;
 ALTER ROLE maa_fixture_reader SET default_transaction_read_only = on;
 SQL
 
@@ -147,6 +151,30 @@ assert report == {
         "parentIssues": {"owner_mismatch": 2, "missing_schedule": 1, "deleted_schedule": 1, "invalid_schedule_id": 2}}
 }, report
 print("Built CLI schedule plan: aggregate anomalies and same-tenant owner mismatch verified")'
+
+draft_plan=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module smart-draft)
+printf '%s\n' "$draft_plan" | python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+assert "schedule" not in report, report
+assert report["smartDraft"] == {"schema":"available", "drafts":{"total":3,"softDeleted":1,"verified":1,"ownerIssues":{"missing_user":1}}}, report
+print("Built CLI smart draft plan: SELECT-only role, private columns excluded and current owner counts verified")'
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE smart_drafts ENABLE ROW LEVEL SECURITY'
+if draft_filtered=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/reader.yaml --module smart-draft 2>"$scratch/draft-rls.err"); then
+  printf 'A policy-filtered smart draft report must fail\n' >&2
+  exit 1
+fi
+test -z "$draft_filtered"
+python3 - "$scratch/draft-rls.err" <<'PY'
+from pathlib import Path
+import sys
+error = Path(sys.argv[1]).read_text()
+assert 'SQLSTATE 42501' in error and 'smart_drafts' not in error and 'synthetic private draft payload' not in error, error
+print('Built CLI smart draft plan: RLS denial is sanitized and no partial JSON escapes')
+PY
+docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
+  -c 'ALTER TABLE smart_drafts DISABLE ROW LEVEL SECURITY'
 
 docker exec "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 \
   -c 'ALTER TABLE work_schedules DROP CONSTRAINT work_schedules_pkey'

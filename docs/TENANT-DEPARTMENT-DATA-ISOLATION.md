@@ -230,6 +230,20 @@ PostgreSQL RLS 作为第二阶段防御：只有在应用过滤、迁移、连�
 - 初始化前重新核对现状。多个租户、来源不明的半迁移结构、矛盾的主部门关系会拒绝执行；已有多部门或角色范围时，不会自动填补存在歧义的空归属。可重复运行，DDL 和写入同事务回滚，锁等待有上限。
 - 上述步骤不迁移业务记录，不删除旧字段和索引。日历事件及其提醒可先按现有用户与父日程做归属预检；资产、文档等缺少可验证所有者的存量记录需列为待治理，不按名称或角色关系猜测。
 
+#### 智能草稿当前所有者预检（只读）
+
+```bash
+/app/server data-scope plan --config /app/config.yaml --module smart-draft
+```
+
+在同一个 PostgreSQL `REPEATABLE READ READ ONLY` 事务中追加 `smartDraft` 报告；绑定当前单个 schema，设置 `row_security=off`，成功提交后才输出 JSON。无 module 的 `plan` 和 `--module schedule` 不扫描草稿。此入口不启动 HTTP、定时任务或 AutoMigrate，不执行结构扩展、回填、业务写入或权限变更。
+
+- `smartDraft.schema` 为 `available` 时返回 `drafts: {total, softDeleted, verified, ownerIssues}`。草稿表不存在为 `absent`；必需列、草稿或用户的单列 `id` 主键缺失，或 relation 为视图、使用普通继承时为 `partial`，均省略计数。宣称 `available` 的范围仅为当前所有者统计所需结构，不代表完整业务结构或租户隔离已就绪。
+- `total` 包含软删行，`softDeleted` 单独统计；其余活跃行互斥归类，满足 `total - softDeleted = verified + sum(ownerIssues)`。不按草稿状态、类型、到期时间筛选。`ownerIssues` 与日程预检采用相同优先级：无效用户 ID、用户不存在、用户软删、账号未启用，其后核对当前组织；组织未准备或残缺时正常账号记为 `organization_unverified`，其余组织原因沿用日程预检的分类。
+- 仅查询 `smart_drafts.id/user_id/deleted_at`、必要的账号和当前组织字段，不读取 payload、来源、公告、资产、日程、幂等键或错误正文，不输出记录 ID、账号信息和内容。缺少 SELECT 权限或受 RLS 隐藏数据时命令失败，不输出被筛选的零计数或局部报告。
+- `verified` 只证明账号**当前**启用且当前租户、主部门、主成员关系有效且唯一；不证明草稿的历史租户。现有草稿没有租户快照，`source_id` 在公告日程草稿中指公告，业务草稿可为零，不能从它或 payload 推断历史归属。即使库中额外出现 tenant 列，本预检也不解释它，不生成回填候选或 enforce readiness。
+- 草稿后续仍需独立的结构扩展、历史证据、创建/复用/刷新/确认全路径与跨业务关联契约；现有日程双写不能代替草稿归属核验。个人草稿的目标范围始终为本人及当前租户，角色 `888/all` 不扩大个人权限。生产结构、归属和隔离开关的变更仍须另行批准。
+
 #### 日程和提醒归属预检（只读）
 
 ```bash

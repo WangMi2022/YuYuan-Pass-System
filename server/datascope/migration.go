@@ -54,6 +54,7 @@ type Report struct {
 	CanBootstrap bool                `json:"canBootstrap"`
 	Blockers     []string            `json:"blockers"`
 	Schedule     *ScheduleReport     `json:"schedule,omitempty"`
+	SmartDraft   *SmartDraftReport   `json:"smartDraft,omitempty"`
 }
 
 type BootstrapResult struct {
@@ -65,7 +66,7 @@ type BootstrapResult struct {
 // Inspect reads a stable PostgreSQL snapshot without creating any schema or
 // assigning any ownership, even when run using a write-capable database role.
 func Inspect(ctx context.Context, db *sql.DB) (Report, error) {
-	return inspectPlan(ctx, db, nil)
+	return inspectPlan(ctx, db, planOptions{})
 }
 
 type schedulePlanOptions struct {
@@ -73,7 +74,12 @@ type schedulePlanOptions struct {
 	observeScope bool
 }
 
-func inspectPlan(ctx context.Context, db *sql.DB, schedule *schedulePlanOptions) (Report, error) {
+type planOptions struct {
+	schedule   *schedulePlanOptions
+	smartDraft bool
+}
+
+func inspectPlan(ctx context.Context, db *sql.DB, options planOptions) (Report, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return Report{}, err
@@ -83,17 +89,23 @@ func inspectPlan(ctx context.Context, db *sql.DB, schedule *schedulePlanOptions)
 	if err != nil {
 		return Report{}, err
 	}
-	shape := schedulePlanShape{organizationComplete: true}
-	if schedule != nil {
-		if err := schedule.evidence.validateTarget(database, schema); err != nil {
-			return Report{}, err
+	shape := businessPlanShape{organizationComplete: true}
+	if options.schedule != nil || options.smartDraft {
+		if options.schedule != nil {
+			if err := options.schedule.evidence.validateTarget(database, schema); err != nil {
+				return Report{}, err
+			}
 		}
 		// PostgreSQL raises an error instead of returning a misleading RLS-
 		// filtered count when the operator's role is subject to a policy.
 		if _, err := tx.ExecContext(ctx, `SET LOCAL row_security = off`); err != nil {
 			return Report{}, err
 		}
-		shape, err = inspectScheduleShape(ctx, tx, schema)
+		if options.smartDraft {
+			shape, err = inspectSmartDraftShape(ctx, tx, schema)
+		} else {
+			shape, err = inspectScheduleShape(ctx, tx, schema)
+		}
 		if err != nil {
 			return Report{}, err
 		}
@@ -102,9 +114,15 @@ func inspectPlan(ctx context.Context, db *sql.DB, schedule *schedulePlanOptions)
 	if err != nil {
 		return Report{}, err
 	}
-	if schedule != nil {
-		organizationReady := report.Schema == "ready"
-		report.Schedule, err = inspectSchedule(ctx, tx, shape.scheduleState, organizationReady, schedule.evidence)
+	organizationReady := report.Schema == "ready"
+	if options.smartDraft {
+		report.SmartDraft, err = inspectSmartDraft(ctx, tx, shape.state, organizationReady)
+		if err != nil {
+			return Report{}, err
+		}
+	}
+	if schedule := options.schedule; schedule != nil {
+		report.Schedule, err = inspectSchedule(ctx, tx, shape.state, organizationReady, schedule.evidence)
 		if err != nil {
 			return Report{}, err
 		}

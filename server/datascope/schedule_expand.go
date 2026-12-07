@@ -155,7 +155,7 @@ func checkScheduleExpansionTarget(ctx context.Context, tx scheduleCatalogQuerier
 	if !shape.organizationComplete {
 		return "", fmt.Errorf("%w: organization_structure_required", ErrUnsafeScheduleExpansion)
 	}
-	if shape.scheduleState != "available" {
+	if shape.state != "available" {
 		return "", fmt.Errorf("%w: incomplete_schedule_schema", ErrUnsafeScheduleExpansion)
 	}
 	state, legacyKeysNotNull, err := inspectScheduleTenantStructure(ctx, tx)

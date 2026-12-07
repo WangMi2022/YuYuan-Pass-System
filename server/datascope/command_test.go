@@ -81,7 +81,7 @@ func TestCommandBackfillRequiresExplicitTargetAndBoundBeforeOpeningConfig(t *tes
 	}
 }
 
-func TestModuleFlagOnlySupportsReadOnlySchedulePlan(t *testing.T) {
+func TestModuleFlagOnlySupportsReadOnlyBusinessPlan(t *testing.T) {
 	for _, args := range [][]string{
 		{"plan", "--config", "missing-fixture.yaml", "--module", "fixture-must-not-appear"},
 		{"plan", "--config", "missing-fixture.yaml", "--module="},
@@ -92,6 +92,40 @@ func TestModuleFlagOnlySupportsReadOnlySchedulePlan(t *testing.T) {
 		err := Run(context.Background(), args, &output)
 		if err == nil || !strings.Contains(err.Error(), "--module schedule") || strings.Contains(err.Error(), "fixture-must-not-appear") || output.Len() != 0 {
 			t.Fatalf("expected module validation before opening config, got %v and %q", err, output.String())
+		}
+	}
+}
+
+func TestSmartDraftPlanArgumentsAreReadOnlyAndModuleSpecific(t *testing.T) {
+	for _, mode := range []string{"bootstrap", "expand-schedule", "backfill-schedule"} {
+		t.Run(mode, func(t *testing.T) {
+			var output bytes.Buffer
+			err := Run(context.Background(), []string{mode, "--module", "smart-draft", "--config", "missing-fixture.yaml"}, &output)
+			if err == nil || !strings.Contains(err.Error(), "--module smart-draft") || output.Len() != 0 {
+				t.Fatalf("expected module validation before config: %v, %q", err, output.String())
+			}
+		})
+	}
+	for _, flag := range []string{
+		"--schedule-evidence=", "--observe-schedule-scope", "--observe-schedule-scope=false",
+		"--confirm-bootstrap", "--confirm-bootstrap=false", "--expect-db=",
+		"--confirm-schedule-expand", "--confirm-schedule-expand=false",
+		"--confirm-schedule-backfill", "--confirm-schedule-backfill=false", "--expect-schema=", "--batch-size=0",
+	} {
+		t.Run(flag, func(t *testing.T) {
+			var output bytes.Buffer
+			err := Run(context.Background(), []string{"plan", "--module", "smart-draft", "--config", "missing-fixture.yaml", flag}, &output)
+			if err == nil || strings.Contains(err.Error(), "读取指定的配置文件失败") || output.Len() != 0 {
+				t.Fatalf("expected argument validation before config: %v, %q", err, output.String())
+			}
+		})
+	}
+	for _, prefix := range [][]string{nil, {"plan"}} {
+		var output bytes.Buffer
+		args := append(append([]string{}, prefix...), "--module", "smart-draft", "--config", "missing-fixture.yaml")
+		err := Run(context.Background(), args, &output)
+		if err == nil || err.Error() != "读取指定的配置文件失败" || output.Len() != 0 {
+			t.Fatalf("valid smart draft plan must reach config loading: %v, %q", err, output.String())
 		}
 	}
 }
