@@ -257,7 +257,7 @@ import {
   Right,
   Warning
 } from '@element-plus/icons-vue'
-import { ElNotification } from 'element-plus'
+import { ElMessage, ElNotification } from 'element-plus'
 import {
   getNotifications,
   markAllNotificationsRead,
@@ -465,10 +465,14 @@ const navToSchedule = () => {
 
 const navToAnnouncements = () => {
   popoverVisible.value = false
-  if (router.hasRoute('Info')) {
-    router.push({ name: 'Info' })
-  } else if (router.hasRoute('announcementInfo')) {
-    router.push({ name: 'announcementInfo' })
+  // The announcement page is registered by its backend menu seed under the
+  // route name "anInfo"; the other two names are kept only as fallbacks so
+  // an environment with a custom menu still works.
+  const target = ['anInfo', 'Info', 'announcementInfo'].find((name) => router.hasRoute(name))
+  if (target) {
+    router.push({ name: target })
+  } else {
+    ElMessage.warning('未找到公告管理页面，请检查菜单配置')
   }
 }
 
