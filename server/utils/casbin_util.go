@@ -3,11 +3,12 @@ package utils
 import (
 	"sync"
 
+	"github.com/WangMi2022/mit-assets-admin/server/global"
 	"github.com/casbin/casbin/v3"
 	"github.com/casbin/casbin/v3/model"
 	gormadapter "github.com/casbin/gorm-adapter/v3"
-	"github.com/WangMi2022/mit-assets-admin/server/global"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 )
 
 var (
@@ -18,7 +19,13 @@ var (
 // GetCasbin 获取casbin实例
 func GetCasbin() *casbin.SyncedCachedEnforcer {
 	once.Do(func() {
-		a, err := gormadapter.NewAdapterByDB(global.MAA_DB)
+		db := global.MAA_DB
+		if global.SkipStartupMigrations {
+			// TurnOffAutoMigrate mutates the passed session.
+			db = db.Session(&gorm.Session{})
+			gormadapter.TurnOffAutoMigrate(db)
+		}
+		a, err := gormadapter.NewAdapterByDB(db)
 		if err != nil {
 			zap.L().Error("适配数据库失败请检查 casbin 配置和数据表", zap.Error(err))
 			return

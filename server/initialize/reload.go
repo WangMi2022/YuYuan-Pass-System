@@ -52,8 +52,10 @@ func Reload() error {
 	if global.MAA_DB != nil {
 		// 确保数据库表结构是最新的
 		RegisterTables()
-		if err := systemService.CasbinServiceApp.EnsureContactVerificationPermissions(context.Background(), global.MAA_DB); err != nil {
-			global.MAA_LOG.Error("reload contact verification permissions failed", zap.Error(err))
+		if !global.SkipStartupMigrations {
+			if err := systemService.CasbinServiceApp.EnsureContactVerificationPermissions(context.Background(), global.MAA_DB); err != nil {
+				global.MAA_LOG.Error("reload contact verification permissions failed", zap.Error(err))
+			}
 		}
 		if err := systemService.CasbinServiceApp.FreshCasbin(); err != nil {
 			global.MAA_LOG.Warn("reload casbin policies failed", zap.Error(err))

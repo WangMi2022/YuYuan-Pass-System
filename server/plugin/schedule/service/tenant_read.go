@@ -24,7 +24,9 @@ func loadCalendarSchedules(db *gorm.DB, userID uint, throughDate string) ([]mode
 		return query.Order("schedule_date ASC, schedule_time ASC, id ASC").Find(&schedules).Error
 	}
 	if !strings.EqualFold(strings.TrimSpace(os.Getenv(scheduleTenantCalendarReadEnv)), "true") {
-		if err := load(ownedScheduleQuery(db, userID)); err != nil {
+		if err := withLegacyScheduleSchema(db, false, func(tx *gorm.DB, schema legacyScheduleSchema) error {
+			return load(ownedScheduleQuery(schema.table(tx, legacyScheduleTable), userID))
+		}); err != nil {
 			return nil, err
 		}
 		return schedules, nil

@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	gormadapter "github.com/casbin/gorm-adapter/v3"
 	"github.com/WangMi2022/mit-assets-admin/server/global"
 	"github.com/WangMi2022/mit-assets-admin/server/plugin/plugin-tool/utils"
+	gormadapter "github.com/casbin/gorm-adapter/v3"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -21,6 +21,9 @@ func Permission(ctx context.Context) {
 		} else {
 			global.MAA_LOG.Error("资产模块自动授权失败", zap.Error(err))
 		}
+	}
+	if global.SkipStartupMigrations {
+		return
 	}
 	if err := migrateAssetRecognitionPermissions(ctx); err != nil {
 		global.MAA_LOG.Error("资产智能建档权限迁移失败", zap.Error(err))

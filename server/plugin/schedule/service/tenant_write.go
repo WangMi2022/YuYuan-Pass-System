@@ -57,12 +57,15 @@ func reuseScheduleRecord(query *gorm.DB, schedule *model.WorkSchedule) (bool, er
 
 func createScheduleRecord(db *gorm.DB, schedule *model.WorkSchedule, reuseExisting bool) error {
 	if !scheduleTenantDualWriteEnabled() {
-		if reuseExisting {
-			if found, err := reuseScheduleRecord(ownedScheduleQuery(db, schedule.UserID), schedule); err != nil || found {
-				return err
+		return withLegacyScheduleSchema(db, false, func(tx *gorm.DB, schema legacyScheduleSchema) error {
+			schedules := schema.table(tx, legacyScheduleTable)
+			if reuseExisting {
+				if found, err := reuseScheduleRecord(ownedScheduleQuery(schedules, schedule.UserID), schedule); err != nil || found {
+					return err
+				}
 			}
-		}
-		return db.Create(schedule).Error
+			return schedules.Create(schedule).Error
+		})
 	}
 	return withinScheduleTenantWrite(db, func(tx *gorm.DB) error {
 		scope, err := datascope.ResolvePersonalWrite(tx.Statement.Context, tx, schedule.UserID)

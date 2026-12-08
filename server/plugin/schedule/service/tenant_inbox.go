@@ -48,7 +48,7 @@ func requireTenantInboxStructure(tx *gorm.DB) error {
 }
 
 func tenantInboxQuery(tx *gorm.DB, scope datascope.PersonalScope) (*gorm.DB, error) {
-	return scope.Restrict(ownedScheduleNotifications(tx, scope.UserID()).Where(`EXISTS (
+	return scope.Restrict(ownedScheduleNotifications(tx, "", scope.UserID()).Where(`EXISTS (
 		SELECT 1 FROM work_schedules tenant_parent
 		WHERE tenant_parent.id = work_schedule_notifications.schedule_id
 		  AND tenant_parent.user_id = work_schedule_notifications.user_id

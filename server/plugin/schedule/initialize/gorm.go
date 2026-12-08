@@ -9,6 +9,9 @@ import (
 )
 
 func Gorm(ctx context.Context) {
+	if global.SkipStartupMigrations {
+		return
+	}
 	if err := global.MAA_DB.WithContext(ctx).AutoMigrate(
 		&model.WorkSchedule{},
 		&model.WorkScheduleNotification{},

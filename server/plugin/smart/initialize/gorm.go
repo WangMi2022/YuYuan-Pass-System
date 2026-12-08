@@ -9,6 +9,9 @@ import (
 )
 
 func Gorm(ctx context.Context) {
+	if global.SkipStartupMigrations {
+		return
+	}
 	db := global.MAA_DB.WithContext(ctx)
 	if err := db.AutoMigrate(
 		&model.CopilotSession{}, &model.CopilotMessage{}, &model.CopilotRun{}, &model.SmartDailyReport{},

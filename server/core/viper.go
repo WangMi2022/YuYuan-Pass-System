@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/WangMi2022/mit-assets-admin/server/core/internal"
 	"github.com/WangMi2022/mit-assets-admin/server/global"
@@ -41,11 +42,17 @@ func Viper() *viper.Viper {
 	return v
 }
 
+var parseStartupFlags = sync.OnceValue(func() string {
+	config := flag.String("c", "", "choose config file.")
+	skipStartupMigrations := flag.Bool("skip-startup-migrations", false, "skip startup database migrations and historical backfills")
+	flag.Parse()
+	global.SkipStartupMigrations = *skipStartupMigrations
+	return *config
+})
+
 // getConfigPath 获取配置文件路径, 优先级: 命令行 > 环境变量 > 默认值
 func getConfigPath() (config string) {
-	// `-c` flag parse
-	flag.StringVar(&config, "c", "", "choose config file.")
-	flag.Parse()
+	config = parseStartupFlags()
 	if config != "" { // 命令行参数不为空 将值赋值于config
 		fmt.Printf("您正在使用命令行的 '-c' 参数传递的值, config 的路径为 %s\n", config)
 		return

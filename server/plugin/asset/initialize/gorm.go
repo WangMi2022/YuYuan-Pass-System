@@ -13,6 +13,9 @@ import (
 func seedRiskRules(ctx context.Context) { service.Service.Risk.SeedRules(ctx) }
 
 func Gorm(ctx context.Context) {
+	if global.SkipStartupMigrations {
+		return
+	}
 	if err := global.MAA_DB.WithContext(ctx).AutoMigrate(
 		&model.Category{},
 		&model.Location{},

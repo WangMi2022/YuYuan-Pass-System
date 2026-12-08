@@ -73,11 +73,13 @@ func initializeSystem() {
 	initialize.SetupHandlers() // 注册全局函数
 	if global.MAA_DB != nil {
 		initialize.RegisterTables() // 初始化表
-		if err := systemService.CasbinServiceApp.EnsureCoreAdminPermissions(context.Background(), global.MAA_DB); err != nil {
-			global.MAA_LOG.Error("repair core administrator permissions failed", zap.Error(err))
-		}
-		if err := systemService.CasbinServiceApp.EnsureContactVerificationPermissions(context.Background(), global.MAA_DB); err != nil {
-			global.MAA_LOG.Error("repair contact verification permissions failed", zap.Error(err))
+		if !global.SkipStartupMigrations {
+			if err := systemService.CasbinServiceApp.EnsureCoreAdminPermissions(context.Background(), global.MAA_DB); err != nil {
+				global.MAA_LOG.Error("repair core administrator permissions failed", zap.Error(err))
+			}
+			if err := systemService.CasbinServiceApp.EnsureContactVerificationPermissions(context.Background(), global.MAA_DB); err != nil {
+				global.MAA_LOG.Error("repair contact verification permissions failed", zap.Error(err))
+			}
 		}
 	}
 }

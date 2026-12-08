@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/casbin/gorm-adapter/v3"
 	"github.com/WangMi2022/mit-assets-admin/server/global"
 	"github.com/WangMi2022/mit-assets-admin/server/model/system"
+	"github.com/casbin/gorm-adapter/v3"
 	"gorm.io/gorm"
 )
 
@@ -21,6 +21,9 @@ type legacyAPI struct {
 var legacyInvoiceProviderTestAPI = legacyAPI{path: "/invoice/provider/test", method: "POST"}
 
 func migrateAIServiceAPIRegistry(ctx context.Context) error {
+	if global.SkipStartupMigrations {
+		return nil
+	}
 	return global.MAA_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := migrateLegacyAIServiceGroup(tx); err != nil {
 			return err

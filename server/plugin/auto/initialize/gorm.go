@@ -11,6 +11,9 @@ import (
 )
 
 func Gorm(ctx context.Context) {
+	if global.SkipStartupMigrations {
+		return
+	}
 	err := global.MAA_DB.WithContext(ctx).AutoMigrate(
 		new(autoModel.SysAIWorkflowSession),
 		new(autoModel.SysAutoCodeHistory),

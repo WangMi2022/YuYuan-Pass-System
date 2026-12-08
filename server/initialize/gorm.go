@@ -35,6 +35,10 @@ func Gorm() *gorm.DB {
 }
 
 func RegisterTables() {
+	if global.SkipStartupMigrations {
+		zap.L().Info("startup migrations are disabled by -skip-startup-migrations")
+		return
+	}
 	if global.MAA_CONFIG.System.DisableAutoMigrate {
 		global.MAA_LOG.Info("auto-migrate is disabled, skipping table registration")
 		return

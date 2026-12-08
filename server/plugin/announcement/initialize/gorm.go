@@ -10,6 +10,9 @@ import (
 )
 
 func Gorm(ctx context.Context) {
+	if global.SkipStartupMigrations {
+		return
+	}
 	err := global.MAA_DB.WithContext(ctx).AutoMigrate(
 		new(model.Info),
 		new(model.Read),

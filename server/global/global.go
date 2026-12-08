@@ -42,6 +42,10 @@ var (
 	lock                    sync.RWMutex
 )
 
+// SkipStartupMigrations is set from the command line once at process startup.
+// Config reloads do not change it.
+var SkipStartupMigrations bool
+
 // GetGlobalDBByDBName 通过名称获取db list中的db
 func GetGlobalDBByDBName(dbname string) *gorm.DB {
 	lock.RLock()

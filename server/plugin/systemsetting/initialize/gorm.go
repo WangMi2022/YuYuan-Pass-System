@@ -9,6 +9,9 @@ import (
 )
 
 func Gorm(ctx context.Context) {
+	if global.SkipStartupMigrations {
+		return
+	}
 	if err := global.MAA_DB.WithContext(ctx).AutoMigrate(&model.LoginBackground{}, &model.LoginLogo{}); err != nil {
 		global.MAA_LOG.Error("系统设置数据表迁移失败", zap.Error(err))
 	}

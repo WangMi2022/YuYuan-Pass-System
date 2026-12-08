@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	gormadapter "github.com/casbin/gorm-adapter/v3"
 	"github.com/WangMi2022/mit-assets-admin/server/global"
 	"github.com/WangMi2022/mit-assets-admin/server/plugin/plugin-tool/utils"
+	gormadapter "github.com/casbin/gorm-adapter/v3"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -42,6 +42,9 @@ func Permission(ctx context.Context) {
 		} else {
 			global.MAA_LOG.Error("流水管理自动授权失败", zap.Error(err))
 		}
+	}
+	if global.SkipStartupMigrations {
+		return
 	}
 	if err := migrateVerificationPermissions(ctx); err != nil {
 		global.MAA_LOG.Error("发票验真权限迁移失败", zap.Error(err))
