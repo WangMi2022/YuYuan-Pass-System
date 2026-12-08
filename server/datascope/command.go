@@ -18,16 +18,18 @@ import (
 )
 
 var (
-	ErrBootstrapConfirmation           = errors.New("写入必须同时指定 --expect-db 和 --confirm-bootstrap")
-	ErrScheduleExpansionConfirmation   = errors.New("日程扩展必须同时指定 --expect-db 和 --confirm-schedule-expand")
-	ErrSmartDraftExpansionConfirmation = errors.New("草稿扩展必须同时指定 --expect-db、--expect-schema 和 --confirm-smart-draft-expand")
-	ErrScheduleBackfillConfirmation    = errors.New("日程回填必须同时指定 --expect-db、--expect-schema 和 --confirm-schedule-backfill")
+	ErrAnnouncementExpansionConfirmation = errors.New("公告扩展必须同时指定 --expect-db、--expect-schema 和 --confirm-announcement-expand")
+	ErrBootstrapConfirmation             = errors.New("写入必须同时指定 --expect-db 和 --confirm-bootstrap")
+	ErrScheduleExpansionConfirmation     = errors.New("日程扩展必须同时指定 --expect-db 和 --confirm-schedule-expand")
+	ErrSmartDraftExpansionConfirmation   = errors.New("草稿扩展必须同时指定 --expect-db、--expect-schema 和 --confirm-smart-draft-expand")
+	ErrScheduleBackfillConfirmation      = errors.New("日程回填必须同时指定 --expect-db、--expect-schema 和 --confirm-schedule-backfill")
 )
 
 const usage = `用法：
   server data-scope [plan] --config <配置路径> [--module schedule [--schedule-evidence <CSV>] [--observe-schedule-scope] | --module smart-draft [--smart-draft-evidence <CSV>] | --module announcement]
   server data-scope bootstrap --config <配置路径> --expect-db <数据库名> --confirm-bootstrap
   server data-scope expand-schedule --config <配置路径> --expect-db <数据库名> --confirm-schedule-expand
+  server data-scope expand-announcement --config <配置路径> --expect-db <数据库名> --expect-schema <schema> --confirm-announcement-expand
   server data-scope expand-smart-draft --config <配置路径> --expect-db <数据库名> --expect-schema <schema> --confirm-smart-draft-expand
   server data-scope backfill-schedule --config <配置路径> --expect-db <数据库名> --expect-schema <schema> --batch-size <1–500> --schedule-evidence <CSV> --confirm-schedule-backfill
   server data-scope backfill-smart-draft --config <配置路径> --expect-db <数据库名> --expect-schema <schema> --batch-size <1–500> --smart-draft-evidence <CSV> --confirm-smart-draft-backfill
@@ -39,6 +41,7 @@ plan：只读统计 PostgreSQL 组织归属情况（默认）。
   --observe-schedule-scope 额外统计拟议租户范围的过滤差异，不改变访问权限。
 bootstrap：初始化单组织旧库的默认租户、根部门和账号归属，不改变读取权限。
 expand-schedule：只扩展日程和提醒的可空租户归属结构，不回填或改变查询。
+expand-announcement：只扩展公告及已读的可空归属、外键和索引，不回填或改变访问权限。
 expand-smart-draft：只扩展草稿可空租户列、本人外键和查询索引，不回填或改变查询。
 backfill-schedule：只填一批与已批准历史证据匹配的空租户归属，不改变读取权限。
 backfill-smart-draft：只填一批当前所有者与独立历史证据均匹配的空租户草稿归属，不改变读取权限。
@@ -51,7 +54,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	mode := "plan"
 	if len(args) != 0 {
 		switch args[0] {
-		case "plan", "bootstrap", "expand-schedule", "expand-smart-draft", "backfill-schedule", "backfill-smart-draft":
+		case "plan", "bootstrap", "expand-schedule", "expand-smart-draft", "expand-announcement", "backfill-schedule", "backfill-smart-draft":
 			mode, args = args[0], args[1:]
 		}
 	}
@@ -63,6 +66,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	batchSize := flags.Int("batch-size", 0, "maximum number of rows in one protected backfill batch")
 	confirm := flags.Bool("confirm-bootstrap", false, "acknowledge organization writes")
 	confirmSchedule := flags.Bool("confirm-schedule-expand", false, "acknowledge schedule schema expansion")
+	confirmAnnouncement := flags.Bool("confirm-announcement-expand", false, "acknowledge announcement schema expansion")
 	confirmSmartDraft := flags.Bool("confirm-smart-draft-expand", false, "acknowledge smart draft schema expansion")
 	confirmBackfill := flags.Bool("confirm-schedule-backfill", false, "acknowledge schedule ownership writes")
 	confirmDraftBackfill := flags.Bool("confirm-smart-draft-backfill", false, "acknowledge smart draft ownership writes")
@@ -78,6 +82,21 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	seen := make(map[string]bool)
 	flags.Visit(func(arg *flag.Flag) { seen[arg.Name] = true })
+	if seen["confirm-announcement-expand"] && mode != "expand-announcement" {
+		return errors.New("--confirm-announcement-expand 仅适用于 expand-announcement")
+	}
+	if mode == "expand-announcement" {
+		for name := range seen {
+			switch name {
+			case "config", "expect-db", "expect-schema", "confirm-announcement-expand":
+			default:
+				return errors.New("公告扩展不接受其他命令参数")
+			}
+		}
+		if strings.TrimSpace(*expected) == "" || strings.TrimSpace(*expectedSchema) == "" || !*confirmAnnouncement {
+			return ErrAnnouncementExpansionConfirmation
+		}
+	}
 	schedulePlan := mode == "plan" && *module == "schedule"
 	smartDraftPlan := mode == "plan" && *module == "smart-draft"
 	announcementPlan := mode == "plan" && *module == "announcement"
@@ -96,7 +115,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	if seen["confirm-smart-draft-backfill"] && mode != "backfill-smart-draft" {
 		return errors.New("--confirm-smart-draft-backfill 仅适用于 backfill-smart-draft")
 	}
-	if seen["expect-schema"] && mode != "backfill-schedule" && mode != "expand-smart-draft" && mode != "backfill-smart-draft" {
+	if seen["expect-schema"] && mode != "backfill-schedule" && mode != "expand-smart-draft" && mode != "expand-announcement" && mode != "backfill-smart-draft" {
 		return errors.New("--expect-schema 仅适用于指定 schema 的结构扩展或回填")
 	}
 	if mode != "backfill-schedule" && seen["confirm-schedule-backfill"] {
@@ -191,6 +210,8 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 		result, err = Bootstrap(ctx, db, *expected)
 	case "expand-schedule":
 		result, err = ExpandSchedule(ctx, db, *expected)
+	case "expand-announcement":
+		result, err = ExpandAnnouncement(ctx, db, *expected, *expectedSchema)
 	case "expand-smart-draft":
 		result, err = ExpandSmartDraft(ctx, db, *expected, *expectedSchema)
 	case "backfill-schedule":
@@ -206,7 +227,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if err != nil {
 		if errors.Is(err, ErrDatabaseMismatch) || errors.Is(err, ErrSchemaMismatch) || errors.Is(err, ErrUnsafeBootstrap) ||
-			errors.Is(err, ErrUnsafeScheduleExpansion) || errors.Is(err, ErrUnsafeSmartDraftExpansion) || errors.Is(err, ErrUnsafeSmartDraftBackfill) || errors.Is(err, ErrUnsafeScheduleBackfill) || errors.Is(err, ErrScheduleEvidenceTarget) || errors.Is(err, ErrSmartDraftEvidenceTarget) ||
+			errors.Is(err, ErrUnsafeAnnouncementExpansion) || errors.Is(err, ErrUnsafeScheduleExpansion) || errors.Is(err, ErrUnsafeSmartDraftExpansion) || errors.Is(err, ErrUnsafeSmartDraftBackfill) || errors.Is(err, ErrUnsafeScheduleBackfill) || errors.Is(err, ErrScheduleEvidenceTarget) || errors.Is(err, ErrSmartDraftEvidenceTarget) ||
 			errors.Is(err, ErrUninitializedDatabase) || errors.Is(err, ErrMigrationBusy) {
 			return err
 		}

@@ -74,8 +74,12 @@ func TestSmartDraftTenantWriteBlocksUnverifiedDependenciesBeforeQueries(t *testi
 			if err := db.Callback().Query().Before("gorm:query").Register("r31_dependency_query", func(*gorm.DB) { queries++ }); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Smart.AnnouncementDraft(1, 10); !errors.Is(err, errSmartDraftDependencyUnverified) || queries != 0 {
-				t.Fatalf("announcement dependency used legacy lookup: %v, queries=%d", err, queries)
+			// The announcement source now has a verified contract (datascope.AnnouncementSource),
+			// so the strict branch runs instead of a blanket refusal. On SQLite it must still
+			// refuse before any legacy lookup: the strict path requires PostgreSQL and never
+			// falls back to the unscoped query.
+			if _, err := Smart.AnnouncementDraft(context.Background(), 1, 10); err == nil || queries != 0 {
+				t.Fatalf("announcement strict branch fell back to the legacy lookup: %v, queries=%d", err, queries)
 			}
 			if _, err := Smart.OperationDraft(1, scheduleDraftTestAuthority, OperationDraftInput{OperationType: "borrow", AssetIDs: []uint{1}}); !errors.Is(err, errSmartDraftDependencyUnverified) || queries != 0 {
 				t.Fatalf("asset dependency used legacy path: %v, queries=%d", err, queries)

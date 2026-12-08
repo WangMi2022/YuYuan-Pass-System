@@ -292,14 +292,14 @@ func TestAnnouncementDraftRefreshesExpiredDraftWithoutDuplicate(t *testing.T) {
 	if err := database.Create(&existing).Error; err != nil {
 		t.Fatal(err)
 	}
-	refreshed, err := Smart.AnnouncementDraft(1, announcement.ID)
+	refreshed, err := Smart.AnnouncementDraft(context.Background(), 1, announcement.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if refreshed.ID != existing.ID || refreshed.ExpiresAt == nil || !refreshed.ExpiresAt.After(now) || refreshed.Payload["title"] != announcement.Title || refreshed.DedupKey == nil {
 		t.Fatalf("unexpected refreshed draft: %#v", refreshed)
 	}
-	reused, err := Smart.AnnouncementDraft(1, announcement.ID)
+	reused, err := Smart.AnnouncementDraft(context.Background(), 1, announcement.ID)
 	if err != nil || reused.ID != existing.ID {
 		t.Fatalf("unexpected reused draft: %#v, err: %v", reused, err)
 	}

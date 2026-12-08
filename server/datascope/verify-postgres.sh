@@ -50,7 +50,7 @@ done
 test_dsn='postgresql://maa_fixture@127.0.0.1/maa_datascope_test?sslmode=disable'
 docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/datascope.test -test.v
 docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/schedule.test -test.run '^TestSchedule(Tenant(DualWrite|CalendarRead|Inbox|CalendarEdit|Schema)|LegacySchema)Postgres$' -test.v
-docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/smart.test -test.run '^TestSmartDraftTenant(Expansion|Read|Write)Postgres$' -test.v
+docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/smart.test -test.run '^TestSmartDraft(Tenant(Expansion|Read|Write)|AnnouncementLifecycle)Postgres$' -test.v
 docker exec -e MAA_DATASCOPE_TEST_DSN="$test_dsn" "$fixture" /maa-verify/announcement.test -test.run '^TestAnnouncementModelExpansionPostgres$' -test.v
 
 docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
@@ -739,3 +739,75 @@ ALTER TABLE work_schedule_notifications DROP CONSTRAINT fk_work_schedule_notific
 SQL
 expect_partial_expansion
 printf 'Built CLI expand-schedule: a same-name but wrong foreign key is not accepted\n'
+
+# R34: use a separate, ordinary legacy announcement schema. The R32 report
+# above deliberately includes nullable and orphan read keys for statistics.
+docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
+CREATE SCHEMA announcement_expand_cli;
+SET search_path = announcement_expand_cli;
+CREATE TABLE sys_users(id bigint PRIMARY KEY, deleted_at timestamptz, enable integer NOT NULL);
+CREATE TABLE sys_authorities(authority_id bigint PRIMARY KEY, deleted_at timestamptz);
+CREATE TABLE gva_announcements_info(id bigint PRIMARY KEY, user_id bigint, deleted_at timestamptz, title text, content text);
+CREATE TABLE gva_announcement_reads(id bigint PRIMARY KEY, user_id bigint NOT NULL, announcement_id bigint NOT NULL, deleted_at timestamptz);
+CREATE UNIQUE INDEX idx_announcement_user_read ON gva_announcement_reads(user_id,announcement_id);
+INSERT INTO sys_users VALUES(1,NULL,1),(2,NULL,1);
+INSERT INTO sys_authorities VALUES(888,NULL);
+INSERT INTO gva_announcements_info VALUES(10,1,NULL,'historical title','historical content'),(11,NULL,NULL,'unknown publisher','unknown ownership');
+INSERT INTO gva_announcement_reads VALUES(20,2,10,NULL),(21,404,999,NULL);
+SQL
+docker exec -i "$fixture" sh -ec 'umask 077; dd status=none of=/tmp/announcement-expand.yaml' <<'YAML'
+system:
+  db-type: pgsql
+pgsql:
+  path: 127.0.0.1
+  port: '5432'
+  db-name: maa_datascope_test
+  username: maa_fixture
+  config: sslmode=disable search_path=announcement_expand_cli
+YAML
+docker exec "$fixture" /maa-verify/maa-server data-scope bootstrap --config /tmp/announcement-expand.yaml --expect-db maa_datascope_test --confirm-bootstrap >/dev/null
+announcement_before=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/announcement-expand.yaml --module announcement)
+expand_announcement() {
+  docker exec "$fixture" /maa-verify/maa-server data-scope expand-announcement --config /tmp/announcement-expand.yaml \
+    --expect-db maa_datascope_test --expect-schema announcement_expand_cli --confirm-announcement-expand "$@"
+}
+expect_announcement_error() {
+  local reason=$1
+  shift
+  if docker exec "$fixture" /maa-verify/maa-server data-scope expand-announcement "$@" >"$scratch/announcement.stdout" 2>"$scratch/announcement.stderr"; then
+    printf 'Unexpected announcement expansion success\n' >&2
+    exit 1
+  fi
+  test ! -s "$scratch/announcement.stdout"
+  python3 - "$scratch/announcement.stderr" "$reason" <<'PY'
+import pathlib,sys
+text=pathlib.Path(sys.argv[1]).read_text()
+assert sys.argv[2] in text, text
+assert 'historical content' not in text and 'fixture-private' not in text, text
+PY
+}
+expect_announcement_error '公告扩展必须同时指定' --config /missing-fixture.yaml --expect-db maa_datascope_test --confirm-announcement-expand
+expect_announcement_error '公告扩展不接受其他命令参数' --config /missing-fixture.yaml --expect-db maa_datascope_test --expect-schema announcement_expand_cli --confirm-announcement-expand --module=
+expect_announcement_error '公告扩展不接受其他命令参数' --config /missing-fixture.yaml --expect-db maa_datascope_test --expect-schema announcement_expand_cli --confirm-announcement-expand --confirm-bootstrap=false
+expand_announcement | python3 -c 'import json,sys; assert json.load(sys.stdin)=={"schemaName":"announcement_expand_cli","tenantSchema":"expanded","applied":True}; print("Built CLI expand-announcement: atomic nullable ownership expansion verified")'
+announcement_after=$(docker exec "$fixture" /maa-verify/maa-server data-scope plan --config /tmp/announcement-expand.yaml --module announcement)
+test "$announcement_before" = "$announcement_after"
+expand_announcement | python3 -c 'import json,sys; assert json.load(sys.stdin)=={"schemaName":"announcement_expand_cli","tenantSchema":"expanded","applied":False}; print("Built CLI expand-announcement: locked idempotency and unchanged R32 report verified")'
+docker exec -i "$fixture" psql -h 127.0.0.1 -U maa_fixture -d maa_datascope_test -v ON_ERROR_STOP=1 <<'SQL'
+SET search_path=announcement_expand_cli;
+DO $$ BEGIN
+  IF EXISTS(SELECT 1 FROM gva_announcements_info WHERE tenant_id IS NOT NULL OR department_id IS NOT NULL OR created_by IS NOT NULL)
+    OR EXISTS(SELECT 1 FROM gva_announcement_reads WHERE tenant_id IS NOT NULL)
+    OR (SELECT content FROM gva_announcements_info WHERE id=10)<>'historical content'
+    OR (SELECT count(*) FROM gva_announcement_reads)<>2 THEN
+    RAISE EXCEPTION 'expansion changed historical data';
+  END IF;
+END $$;
+INSERT INTO gva_announcements_info(id,user_id,title) VALUES(12,NULL,'legacy new');
+INSERT INTO gva_announcement_reads(id,user_id,announcement_id) VALUES(22,2,12);
+UPDATE gva_announcements_info SET user_id=404 WHERE id=12;
+INSERT INTO gva_announcement_reads(id,user_id,announcement_id) VALUES(23,2,12) ON CONFLICT(user_id,announcement_id) DO NOTHING;
+ALTER TABLE gva_announcements_info ALTER COLUMN created_by SET DEFAULT 1;
+SQL
+expect_announcement_error 'partial_announcement_expansion' --config /tmp/announcement-expand.yaml --expect-db maa_datascope_test --expect-schema announcement_expand_cli --confirm-announcement-expand
+printf 'Built CLI expand-announcement: old NULL writes and read uniqueness preserved; drift fails without JSON\n'

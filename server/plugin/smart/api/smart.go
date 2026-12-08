@@ -254,7 +254,7 @@ func (a *smartAPI) ExtractAnnouncement(c *gin.Context) {
 		commonResponse.FailWithMessage("公告参数不正确", c)
 		return
 	}
-	draft, err := Smart.AnnouncementDraft(utils.GetUserID(c), req.AnnouncementID)
+	draft, err := Smart.AnnouncementDraft(c.Request.Context(), utils.GetUserID(c), req.AnnouncementID)
 	if err != nil {
 		commonResponse.FailWithMessage(err.Error(), c)
 		return

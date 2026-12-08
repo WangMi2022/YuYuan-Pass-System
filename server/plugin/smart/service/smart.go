@@ -959,9 +959,22 @@ const smartDraftModelColumns = "smart_drafts.id, smart_drafts.created_at, smart_
 	"smart_drafts.user_id, smart_drafts.dedup_key, smart_drafts.draft_type, smart_drafts.source_id, smart_drafts.status, " +
 	"smart_drafts.payload, smart_drafts.confidence, smart_drafts.expires_at, smart_drafts.last_error"
 
-func (s *smartService) AnnouncementDraft(userID, announcementID uint) (model.SmartDraft, error) {
+func (s *smartService) AnnouncementDraft(ctx context.Context, userID, announcementID uint) (model.SmartDraft, error) {
 	if smartDraftTenantWriteEnabled() {
-		return model.SmartDraft{}, errSmartDraftDependencyUnverified
+		if userID == 0 || announcementID == 0 {
+			return model.SmartDraft{}, errors.New("公告或用户参数不正确")
+		}
+		draft, err := tenantAnnouncementDraft(ctx, global.MAA_DB, userID, announcementID)
+		if err != nil {
+			// Only explicit business outcomes are safe to surface; everything
+			// else (structure, RLS, constraints, driver errors) stays behind the
+			// same redaction boundary AcceptDraft uses.
+			if isAnnouncementDraftBusinessError(err) {
+				return model.SmartDraft{}, err
+			}
+			return model.SmartDraft{}, &smartDraftWriteError{cause: err}
+		}
+		return draft, nil
 	}
 	if userID == 0 || announcementID == 0 {
 		return model.SmartDraft{}, errors.New("公告或用户参数不正确")

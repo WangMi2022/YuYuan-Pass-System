@@ -159,13 +159,13 @@ func TestSmartDraftTenantExpansionPostgres(t *testing.T) {
 		if err := orm.Create(&announcement).Error; err != nil {
 			t.Fatal(err)
 		}
-		created, err := Smart.AnnouncementDraft(42, announcement.ID)
+		created, err := Smart.AnnouncementDraft(ctx, 42, announcement.ID)
 		if err != nil || created.ID == 0 || created.Payload["title"] != announcement.Title || created.DedupKey == nil {
 			t.Fatalf("create announcement draft: %+v, %v", created, err)
 		}
 		checkReuse := func() {
 			t.Helper()
-			reused, err := Smart.AnnouncementDraft(42, announcement.ID)
+			reused, err := Smart.AnnouncementDraft(ctx, 42, announcement.ID)
 			if err != nil || reused.ID != created.ID || reused.UserID != 42 || reused.SourceID != announcement.ID || reused.DraftType != smartModel.DraftTypeSchedule || reused.Status != smartModel.DraftStatusDraft || reused.Payload["date"] != "2030-01-03" || reused.Payload["time"] != "09:15" {
 				t.Fatalf("reuse announcement draft across expansion: %+v, %v", reused, err)
 			}
@@ -180,7 +180,7 @@ func TestSmartDraftTenantExpansionPostgres(t *testing.T) {
 		if err := orm.Model(&announcementModel.Info{}).Where("id = ?", announcement.ID).Update("title", "refreshed fixture").Error; err != nil {
 			t.Fatal(err)
 		}
-		refreshed, err := Smart.AnnouncementDraft(42, announcement.ID)
+		refreshed, err := Smart.AnnouncementDraft(ctx, 42, announcement.ID)
 		if err != nil || refreshed.ID != created.ID || refreshed.Payload["title"] != "refreshed fixture" || refreshed.ExpiresAt == nil || !refreshed.ExpiresAt.After(time.Now()) {
 			t.Fatalf("expired refresh across expansion: %+v, %v", refreshed, err)
 		}
@@ -188,11 +188,11 @@ func TestSmartDraftTenantExpansionPostgres(t *testing.T) {
 		if err := orm.Create(&fresh).Error; err != nil {
 			t.Fatal(err)
 		}
-		own, err := Smart.AnnouncementDraft(42, fresh.ID)
+		own, err := Smart.AnnouncementDraft(ctx, 42, fresh.ID)
 		if err != nil || own.ID == 0 || own.ID == created.ID || own.Payload["title"] != fresh.Title {
 			t.Fatalf("fresh legacy insert after expansion: %+v, %v", own, err)
 		}
-		peer, err := Smart.AnnouncementDraft(43, fresh.ID)
+		peer, err := Smart.AnnouncementDraft(ctx, 43, fresh.ID)
 		if err != nil || peer.ID == own.ID || peer.UserID != 43 {
 			t.Fatalf("announcement dedup must stay user-owned: %+v, %v", peer, err)
 		}
@@ -216,12 +216,12 @@ func TestSmartDraftTenantExpansionPostgres(t *testing.T) {
 		if err := orm.Create(&legacy).Error; err != nil {
 			t.Fatal(err)
 		}
-		before, err := Smart.AnnouncementDraft(42, announcement.ID)
+		before, err := Smart.AnnouncementDraft(ctx, 42, announcement.ID)
 		if err != nil || before.ID != legacy.ID || before.SourceID != 0 || before.Payload["title"] != "preserved conflict payload" {
 			t.Fatalf("warm conflict fallback: %+v, %v", before, err)
 		}
 		expand()
-		after, err := Smart.AnnouncementDraft(42, announcement.ID)
+		after, err := Smart.AnnouncementDraft(ctx, 42, announcement.ID)
 		if err != nil {
 			t.Fatalf("cached conflict fallback after expansion: %v", err)
 		}
@@ -231,7 +231,7 @@ func TestSmartDraftTenantExpansionPostgres(t *testing.T) {
 		if err := orm.Create(&archived).Error; err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Smart.AnnouncementDraft(44, announcement.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		if _, err := Smart.AnnouncementDraft(ctx, 44, announcement.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
 			t.Fatalf("deleted dedup row must not be revived: %v", err)
 		}
 		rows, err := Smart.Drafts(44, smartModel.DraftTypeSchedule)
